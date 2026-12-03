@@ -2,7 +2,7 @@
 
 A Streamlit web app implementing your PRISM framework: MEREC weighting,
 N2 normalisation, Equal/Entropy/CRITIC category weighting with RCW
-consolidation, five MCDM methods (TOPSIS, VIKOR, ELECTRE I, MULTIMOORA,
+consolidation, five MCDM methods (TOPSIS, VIKOR, ELECTRE II, MULTIMOORA,
 WASPAS), and PSI compromise ranking with an interactive p-curve.
 
 ## Files
@@ -108,7 +108,7 @@ SUPABASE_KEY = "YOUR_ANON_PUBLIC_KEY"
 - Choose Equal / Entropy / CRITIC weighting (any combination); if more than
   one is chosen, RCW (Reciprocal Composite Weight) consolidation is applied
   automatically
-- Choose MCDM methods (TOPSIS, VIKOR, ELECTRE I, MULTIMOORA, WASPAS); if
+- Choose MCDM methods (TOPSIS, VIKOR, ELECTRE II, MULTIMOORA, WASPAS); if
   more than one is chosen, PSI compromise ranking is computed with an
   adjustable p slider and a full PSI-vs-p curve
 - **Category combination rank-stability chart**: for every non-empty subset of

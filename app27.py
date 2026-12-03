@@ -7,7 +7,7 @@ Levels:
   1.5 Correlation check (within-category Spearman correlation review, informational)
   2. Indicator processing (MEREC normalisation/weights, N2 normalisation, category scores)
   3. Decision aggregation (Entropy/CRITIC/CILOS weighting + GPM consolidation,
-                            TOPSIS/VIKOR/ELECTRE-Score/MULTIMOORA/WASPAS, PSI compromise ranking,
+                            TOPSIS/VIKOR/ELECTRE II/MULTIMOORA/WASPAS, PSI compromise ranking,
                             category-combination rank-stability scatter)
   4. Optional verification: weighting-method sensitivity, benefit/cost indicator
      sensitivity, Monte Carlo Dirichlet uncertainty.
@@ -1268,68 +1268,163 @@ def vikor(weighted_mat, weights, v=0.5):
     return rank_with_ties(Q, ascending=True)
 
 
-def electre_score(weighted_mat, weights, c_thresh=0.65, d_thresh=0.35, n_refs=5):
+# ELECTRE II concordance (c1 > c2 > c3) and discordance (d1 > d2) thresholds:
+# the default five-threshold configuration of Scikit-Criteria's ELECTRE II.
+ELECTRE_II_THRESHOLDS = {"c1": 0.65, "c2": 0.50, "c3": 0.35, "d1": 0.65, "d2": 0.35}
+ELECTRE_II_THRESHOLD_INFO = [
+    ("c1", "High concordance threshold"),
+    ("c2", "Intermediate concordance threshold"),
+    ("c3", "Low concordance threshold"),
+    ("d1", "Less restrictive discordance threshold"),
+    ("d2", "More restrictive discordance threshold"),
+]
+
+
+def _electre2_ranker(outrank_s, outrank_w, invert):
+    """Distillation of the strong/weak outranking graphs into ranking classes
+    (same procedure as Scikit-Criteria's ``_electre2_ranker``).
+
+    Each pass takes the alternatives that are neither strongly nor weakly
+    outranked by any remaining alternative, gives them the current class, and
+    removes them. If no such alternative exists (a cycle), every remaining
+    alternative shares the current class. With ``invert`` the classes are
+    flipped so that 1 is always the best class."""
+    n = outrank_s.shape[0]
+    ranking = np.zeros(n, dtype=int)
+    s, w = outrank_s.copy(), outrank_w.copy()
+    remaining = np.arange(n)
+    pos = 1
+    while len(remaining):
+        kernel = ~s.any(axis=0) & ~w.any(axis=0)
+        if not kernel.any():
+            ranking[remaining] = pos
+            break
+        ranking[remaining[kernel]] = pos
+        keep = ~kernel
+        s, w = s[keep][:, keep], w[keep][:, keep]
+        remaining = remaining[keep]
+        pos += 1
+    if invert:
+        ranking = ranking.max() + 1 - ranking
+    return ranking
+
+
+def electre_ii(weighted_mat, weights, c1=None, c2=None, c3=None, d1=None, d2=None,
+               return_details=False):
     """
-    ELECTRE-Score (Figueira, Greco & Roy, 2022, EJOR 297:986-1005).
-    Assigns a continuous score to each alternative by comparing it
-    against uniformly-spaced reference profiles spanning [min, max]
-    of each criterion. Produces meaningful discrimination even with
-    few alternatives — unlike ELECTRE I which is binary.
+    ELECTRE II with three concordance and two discordance thresholds.
+
+    Step 1  Vector normalisation of the category score matrix:
+            v_ic = CS_ic / sqrt(sum_j CS_jc^2). ``weighted_mat`` holds CS_ic * w_c,
+            and vector normalisation removes the constant factor w_c, so the
+            normalised matrix is the same as for the unweighted scores.
+            Criterion importance w_c = consolidated (GPMC) category weight.
+    Step 2  Concordance set J+_ij = {c : v_ic >= v_jc}, discordance set J-_ij = {c : v_ic < v_jc}.
+    Step 3  Concordance index C_ij = sum of w_c over J+_ij.
+    Step 4  Discordance index D_ij = max_c max(0, v_jc - v_ic) / L,
+            L = max_c [max_i v_ic - min_i v_ic].
+    Step 5  Strong outranking:  C_ij > C_ji and [(C_ij >= c1 and D_ij <= d1) or (C_ij >= c2 and D_ij <= d2)]
+            Weak outranking:    C_ij > C_ji and C_ij >= c3 and D_ij <= d1 and not strong.
+    Step 6  Descending and ascending distillation into ranking vectors r_des, r_asc
+            (both expressed best-to-worst).
+    Step 7  E_i = (r_des_i + r_asc_i) / 2; alternatives ranked in ascending order of E_i,
+            equal E_i sharing a position.
+
+    Follows the ELECTRE II implementation in Scikit-Criteria (electre2_gomez2004tomada).
+    ``weighted_mat`` has shape (n_categories, n_alternatives). Returns the rank of each
+    alternative (1 = best), or a dict of all intermediate results if ``return_details``.
     """
-    n_crit, n_alt = weighted_mat.shape
+    t = ELECTRE_II_THRESHOLDS
+    c1 = t["c1"] if c1 is None else c1
+    c2 = t["c2"] if c2 is None else c2
+    c3 = t["c3"] if c3 is None else c3
+    d1 = t["d1"] if d1 is None else d1
+    d2 = t["d2"] if d2 is None else d2
+
+    wm = np.asarray(weighted_mat, dtype=float)
+    n_crit, n_alt = wm.shape
     w = np.asarray(weights, dtype=float)
-    total_w = w.sum() or 1.0
-    w = w / total_w
+    w = w / w.sum() if w.sum() > 1e-12 else np.full(n_crit, 1.0 / n_crit)
 
-    # Reference profiles: h profiles uniformly spanning [min, max] per criterion
-    ref_scores = np.linspace(1.0, 0.0, n_refs)
-    mat_max = weighted_mat.max(axis=1)
-    mat_min = weighted_mat.min(axis=1)
-    # ref_profiles shape: (n_crit, n_refs)
-    ref_profiles = mat_min[:, None] + np.outer(
-        mat_max - mat_min, ref_scores
-    )
+    # Step 1 — vector normalisation (rows = categories, columns = alternatives)
+    norms = np.sqrt((wm ** 2).sum(axis=1))
+    v = np.divide(wm, norms[:, None], out=np.zeros_like(wm), where=norms[:, None] > 1e-12)
+    A = v.T  # alternatives x categories
 
-    # Ranges per criterion across all alternatives AND reference profiles
-    all_vals = np.hstack([weighted_mat, ref_profiles])
-    ranges = all_vals.max(axis=1) - all_vals.min(axis=1)
-    ranges = np.where(ranges > 1e-10, ranges, 1.0)
+    # Steps 2-3 — concordance matrix
+    ge = A[:, None, :] >= A[None, :, :]          # [i, j, c] : v_ic >= v_jc
+    C = (ge * w[None, None, :]).sum(axis=2)
 
-    def _concordance(a_vec, b_vec):
-        return np.sum(w[a_vec >= b_vec])
+    # Step 4 — discordance matrix
+    L = float((A.max(axis=0) - A.min(axis=0)).max()) if n_alt else 0.0
+    gap = np.maximum(A[None, :, :] - A[:, None, :], 0.0).max(axis=2)  # [i, j] max_c (v_jc - v_ic)+
+    D = gap / L if L > 1e-12 else np.zeros_like(gap)
 
-    def _discordance(a_vec, b_vec):
-        return np.max(np.maximum(b_vec - a_vec, 0.0) / ranges)
+    # Step 5 — strong and weak outranking relations
+    off = ~np.eye(n_alt, dtype=bool)
+    cor = (C > C.T) & off
+    Ss = cor & (((C >= c1) & (D <= d1)) | ((C >= c2) & (D <= d2)))
+    Sw = cor & (C >= c3) & (D <= d1) & ~Ss
 
-    def _outranks(a_vec, b_vec):
-        return (_concordance(a_vec, b_vec) >= c_thresh and
-                _discordance(a_vec, b_vec) <= d_thresh)
+    # Step 6 — descending and ascending rankings
+    r_des = _electre2_ranker(Ss, Sw, invert=False)
+    r_asc = _electre2_ranker(Ss.T, Sw.T, invert=True)
 
-    delta = 1.0 / (2.0 * n_refs)
-    scores = np.zeros(n_alt)
+    # Step 7 — final ranking (dense ranks: equal E_i share a position)
+    E = (r_des + r_asc) / 2.0
+    uniq = np.unique(E)
+    rank = (np.searchsorted(uniq, E) + 1).astype(int)
 
-    for i in range(n_alt):
-        alt = weighted_mat[:, i]
-        alt_outranks_ref = [_outranks(alt, ref_profiles[:, k]) for k in range(n_refs)]
-        ref_outranks_alt = [_outranks(ref_profiles[:, k], alt) for k in range(n_refs)]
+    if not return_details:
+        return rank
+    C_out, D_out = C.astype(float), D.astype(float)
+    np.fill_diagonal(C_out, np.nan)
+    np.fill_diagonal(D_out, np.nan)
+    return {
+        "v": v, "w": w, "C": C_out, "D": D_out, "L": L,
+        "Ss": Ss.astype(int), "Sw": Sw.astype(int),
+        "r_des": r_des, "r_asc": r_asc, "E": E, "rank": rank,
+        "thresholds": {"c1": c1, "c2": c2, "c3": c3, "d1": d1, "d2": d2},
+    }
 
-        # Upper: highest score among refs that alt outranks
-        upper = max((ref_scores[k] for k in range(n_refs) if alt_outranks_ref[k]),
-                    default=None)
-        # Lower: lowest score among refs that outrank alt
-        lower = min((ref_scores[k] for k in range(n_refs) if ref_outranks_alt[k]),
-                    default=None)
 
-        if upper is None and lower is None:
-            scores[i] = 0.5          # incomparable — assign midpoint
-        elif upper is None:
-            scores[i] = lower - delta  # below all references
-        elif lower is None:
-            scores[i] = upper + delta  # above all references
-        else:
-            scores[i] = (upper + lower) / 2.0
+def electre_ii_detail_tables(det, alt_names, cat_labels, dp=4):
+    """Intermediate ELECTRE II results as a list of (title, DataFrame), in step order.
+    Pairwise matrices are indexed by alternative a_i (rows) versus a_j (columns)."""
+    alt_names = [str(n) for n in alt_names]
+    descr = dict(ELECTRE_II_THRESHOLD_INFO)
+    thr = pd.DataFrame(
+        [{"Threshold": k, "Description": descr[k], "Value": det["thresholds"][k]}
+         for k, _ in ELECTRE_II_THRESHOLD_INFO])
+    wts = pd.DataFrame({"Category": cat_labels, "Weight w_c": np.round(det["w"], dp)})
+    v = pd.DataFrame(np.round(det["v"].T, dp), index=alt_names, columns=cat_labels)
 
-    return rank_with_ties(scores, ascending=False)
+    def _pair(mat, is_int=False):
+        # Diagonal (a_i vs itself) is left blank: NaN / <NA>.
+        df = pd.DataFrame(mat, index=alt_names, columns=alt_names)
+        diag = np.eye(len(alt_names), dtype=bool)
+        if is_int:
+            return df.astype("Int64").mask(diag)
+        return df.astype(float).round(dp)
+
+    final = pd.DataFrame({
+        "Descending rank r_des": det["r_des"],
+        "Ascending rank r_asc": det["r_asc"],
+        "E_i = (r_des + r_asc) / 2": det["E"],
+        "ELECTRE II rank": det["rank"],
+    }, index=alt_names)
+    for df in (v, final):
+        df.index.name = "Alternative"
+    return [
+        ("Thresholds", thr),
+        ("Step 1 — Category weights (GPMC)", wts),
+        ("Step 1 — Vector-normalised category scores v_ic", v),
+        ("Step 3 — Concordance matrix C_ij", _pair(det["C"])),
+        (f"Step 4 — Discordance matrix D_ij (L = {det['L']:.{dp}f})", _pair(det["D"])),
+        ("Step 5 — Strong outranking S^s_ij (1 = a_i strongly outranks a_j)", _pair(det["Ss"], True)),
+        ("Step 5 — Weak outranking S^w_ij (1 = a_i weakly outranks a_j)", _pair(det["Sw"], True)),
+        ("Steps 6–7 — Descending, ascending and final ranking", final),
+    ]
 
 
 def multimoora(weighted_mat):
@@ -1377,12 +1472,12 @@ def waspas_full(weighted_mat, weights, lam=0.5):
 MCDM_FUNCS = {
     "topsis": lambda wm, w: topsis(wm),
     "vikor": lambda wm, w: vikor(wm, w),
-    "electre": lambda wm, w: electre_score(wm, w),
+    "electre": lambda wm, w: electre_ii(wm, w),
     "multimoora": lambda wm, w: multimoora(wm),
     "waspas": lambda wm, w: waspas_full(wm, w),
 }
 METHOD_LABELS = {
-    "topsis": "TOPSIS", "vikor": "VIKOR", "electre": "ELECTRE-Score",
+    "topsis": "TOPSIS", "vikor": "VIKOR", "electre": "ELECTRE II",
     "multimoora": "MULTIMOORA", "waspas": "WASPAS",
 }
 ALL_MCDM_KEYS = ["topsis", "vikor", "electre", "multimoora", "waspas"]
@@ -2100,10 +2195,10 @@ METHOD_DESCRIPTIONS = [
         "Role in PRISM": "Provides a compromise-oriented ranking perspective for PSI.",
     },
     {
-        "Method": "ELECTRE-Score",
+        "Method": "ELECTRE II",
         "Stage": "MCDM aggregation",
-        "Plain-language description": "Uses outranking logic to score how strongly one alternative dominates others across criteria.",
-        "Role in PRISM": "Adds an outranking-based view to the multi-method ensemble.",
+        "Plain-language description": "Compares alternatives in pairs. Concordance is the total weight of categories where one alternative is at least as good as the other; discordance is its largest disadvantage in any category. Thresholds turn these into strong and weak outranking relations, which are distilled into descending and ascending rankings and averaged. A large weakness in one category is not offset by strengths elsewhere (non-compensatory).",
+        "Role in PRISM": "Adds a non-compensatory outranking view to the multi-method ensemble.",
     },
     {
         "Method": "MULTIMOORA",
@@ -2511,6 +2606,37 @@ def build_excel_report():
             style_body(ws6, 4 + pi, len(headers))
         auto_width(ws6)
 
+    # ── Sheet 6b: ELECTRE II intermediate results ─────────────────────────────
+    if mr and "electre" in methods and getattr(ss, "final_cat_weights", None) is not None:
+        fw = np.asarray(ss.final_cat_weights, dtype=float)
+        wm_e = np.array([ss.cat_scores[c] * fw[i] for i, c in enumerate(l3_cats)])
+        det_e = electre_ii(wm_e, fw, return_details=True)
+        ws6b = wb.create_sheet("12. ELECTRE II Details")
+        add_title(ws6b, "ELECTRE II — intermediate results (row = a_i, column = a_j)")
+        r = 3
+        for title, df in electre_ii_detail_tables(
+                det_e, names, [CATS[c]["label"] for c in l3_cats]):
+            ws6b.cell(r, 1, title).font = TITLE_FONT
+            r += 1
+            show_idx = not isinstance(df.index, pd.RangeIndex)
+            hdr = ([df.index.name or ""] if show_idx else []) + [str(c) for c in df.columns]
+            for ci, h in enumerate(hdr, 1):
+                ws6b.cell(r, ci, h)
+            style_header(ws6b, r, len(hdr))
+            r += 1
+            for idx, rec in zip(df.index, df.itertuples(index=False)):
+                vals = ([str(idx)] if show_idx else []) + list(rec)
+                for ci, val in enumerate(vals, 1):
+                    if pd.isna(val):
+                        val = "–"
+                    elif isinstance(val, (np.integer, np.floating)):
+                        val = val.item()
+                    ws6b.cell(r, ci, val)
+                style_body(ws6b, r, len(hdr))
+                r += 1
+            r += 1
+        auto_width(ws6b)
+
     # ── Sheet 7: PSI Curve Data ───────────────────────────────────────────────
     if mr and len(methods) > 1:
         ws7 = wb.create_sheet("12. PSI Curve Data")
@@ -2758,7 +2884,7 @@ def landing_page():
             "<div class='prism-card'>"
             "<span class='prism-step-pill'>Ranking</span>"
             "<h4>Multi-method MCDM aggregation</h4>"
-            "<p>TOPSIS, VIKOR, ELECTRE-Score, MULTIMOORA, and WASPAS "
+            "<p>TOPSIS, VIKOR, ELECTRE II, MULTIMOORA, and WASPAS "
             "combined through the Performance Stability Index (PSI) "
             "for robust compromise ranking.</p></div>",
             unsafe_allow_html=True,
@@ -2841,7 +2967,7 @@ def landing_page():
         "<div class='prism-framework-arrow'>&#8594;</div>"
         "<div class='prism-framework-box'>"
         "<strong>MCDM aggregation</strong>"
-        "<span class='sub'>TOPSIS, VIKOR, ELECTRE-Score, MULTIMOORA, WASPAS</span>"
+        "<span class='sub'>TOPSIS, VIKOR, ELECTRE II, MULTIMOORA, WASPAS</span>"
         "</div><div class='prism-framework-arrow'>&#8594;</div>"
         "<div class='prism-framework-box'>"
         "<strong>Compromise ranking</strong>"
@@ -3771,7 +3897,7 @@ def step11():
         "Outranking": {
             "description": "Compare alternatives pairwise using concordance and discordance.",
             "methods": {
-                "electre": ("ELECTRE-Score", "Outranking-based continuous scoring"),
+                "electre": ("ELECTRE II", "Strong and weak outranking with concordance and discordance thresholds"),
             },
         },
         "Aggregation": {
@@ -3871,6 +3997,30 @@ def step12():
         rows.append(row)
 
     st.dataframe(pd.DataFrame(rows, columns=cols), width="stretch", hide_index=True)
+
+    if "electre" in methods:
+        with st.expander("ELECTRE II calculation details", expanded=False):
+            st.markdown(
+                "<p style='font-family:Times New Roman,serif;font-size:13px;color:#0D2B5E;margin:4px 0;'>"
+                "<i>v</i><sub>ic</sub> = <i>CS</i><sub>ic</sub> / √(Σ<sub>j</sub> <i>CS</i><sub>jc</sub><sup>2</sup>) &nbsp;|&nbsp; "
+                "<i>C</i><sub>ij</sub> = Σ<sub>c: v<sub>ic</sub> ≥ v<sub>jc</sub></sub> <i>w</i><sub>c</sub> &nbsp;|&nbsp; "
+                "<i>D</i><sub>ij</sub> = max<sub>c</sub> max(0, <i>v</i><sub>jc</sub> − <i>v</i><sub>ic</sub>) / <i>L</i>"
+                "</p>"
+                "<p style='font-family:Times New Roman,serif;font-size:13px;color:#0D2B5E;margin:4px 0;'>"
+                "Strong: <i>C</i><sub>ij</sub> &gt; <i>C</i><sub>ji</sub> ∧ [(<i>C</i><sub>ij</sub> ≥ c<sub>1</sub> ∧ <i>D</i><sub>ij</sub> ≤ d<sub>1</sub>) ∨ "
+                "(<i>C</i><sub>ij</sub> ≥ c<sub>2</sub> ∧ <i>D</i><sub>ij</sub> ≤ d<sub>2</sub>)] &nbsp;|&nbsp; "
+                "Weak: <i>C</i><sub>ij</sub> &gt; <i>C</i><sub>ji</sub> ∧ <i>C</i><sub>ij</sub> ≥ c<sub>3</sub> ∧ <i>D</i><sub>ij</sub> ≤ d<sub>1</sub> ∧ not strong "
+                "&nbsp;|&nbsp; <i>E</i><sub>i</sub> = (<i>r</i><sub>i</sub><sup>des</sup> + <i>r</i><sub>i</sub><sup>asc</sup>) / 2"
+                "</p>",
+                unsafe_allow_html=True,
+            )
+            st.caption("Pairwise matrices: row = a_i, column = a_j (diagonal left blank). "
+                       "Lower E_i is better; equal E_i share a rank position.")
+            det = electre_ii(weighted_mat, final_w, return_details=True)
+            cat_labels = [CATS[c]["label"] for c in l3_cats]
+            for title, df in electre_ii_detail_tables(det, names, cat_labels):
+                st.markdown(f"**{title}**")
+                st.dataframe(df, width="stretch", hide_index=isinstance(df.index, pd.RangeIndex))
 
     if not multi:
         st.info("The PSI dot plot needs at least two MCDM methods. Select more in Step 11.")
