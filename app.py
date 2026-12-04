@@ -3897,7 +3897,7 @@ def step11():
         "Outranking": {
             "description": "Compare alternatives pairwise using concordance and discordance.",
             "methods": {
-                "electre": ("ELECTRE II", "Strong and weak outranking with concordance and discordance thresholds"),
+                "electre": ("ELECTRE II", "ELimination Et Choix Traduisant la REalité II"),
             },
         },
         "Aggregation": {
