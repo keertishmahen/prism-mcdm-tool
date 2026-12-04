@@ -25,6 +25,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager as fm
+import matplotlib.colors as mcolors
 import streamlit as st
 import io
 import plotly.graph_objects as go
@@ -6508,118 +6509,135 @@ def analytics_combined_contribution():
         outer_colors_base.append((r, g, b, alpha))
         cat_idx[ck] = idx + 1
 
-    for pi, name in enumerate(names):
-        if not (np.isfinite(cat_pct[:, pi]).all() and cat_pct[:, pi].sum() > 0):
-            st.caption(f"{name}: no contribution to chart (its weighted score total is 0).")
-            continue
-        apply_mpl_style()
-        # Large figure with extra right margin for legend
-        fig, ax = plt.subplots(figsize=(10.0, 9.5))
-        ax.set_aspect("equal")
+    # ── Shared legend (same categories and indicators for every alternative) ──
+    from matplotlib.patches import Patch
+    col_entries = []
+    for ck in l3_cats:
+        entries = [(Patch(facecolor=CATS[ck]["color"], edgecolor="white"), CATS[ck]["label"], True)]
+        entries += [(Patch(facecolor=outer_colors_base[j], edgecolor="white"), ind_labels[j], False)
+                    for j in range(n_total) if ind_cat_key[j] == ck]
+        col_entries.append(entries)
+    n_rows = max(len(e) for e in col_entries)
+    handles, labels, bold = [], [], []
+    for entries in col_entries:          # legend fills column by column
+        entries = entries + [(Patch(alpha=0), "", False)] * (n_rows - len(entries))
+        for h, lab, is_hdr in entries:
+            handles.append(h); labels.append(lab); bold.append(is_hdr)
+    apply_mpl_style()
+    fig_leg, ax_leg = plt.subplots(figsize=(max(2.6 * n_cats, 6.0), 0.30 * n_rows + 0.3))
+    ax_leg.axis("off")
+    leg = ax_leg.legend(handles, labels, ncol=n_cats, loc="center", frameon=False,
+                        prop={"family": "Times New Roman", "size": 11},
+                        handlelength=1.4, handleheight=1.0, columnspacing=2.0,
+                        labelspacing=0.45)
+    for txt, is_hdr in zip(leg.get_texts(), bold):
+        if is_hdr:
+            txt.set_fontweight("bold")
+    st.markdown("**Legend** — inner ring: categories (bold); outer ring: indicators. "
+                "Values are % of each alternative's weighted MCDM input.")
+    mpl_show(fig_leg, alt="Legend for the contribution donuts")
 
+    def _text_color(rgba):
+        r_, g_, b_ = mcolors.to_rgb(rgba)
+        a_ = mcolors.to_rgba(rgba)[3]
+        r_, g_, b_ = (a_ * c + (1 - a_) for c in (r_, g_, b_))  # over white
+        return "#111111" if 0.299 * r_ + 0.587 * g_ + 0.114 * b_ > 0.62 else "white"
+
+    def _draw_donut(pi, name):
+        apply_mpl_style()
+        fig, ax = plt.subplots(figsize=(6.2, 6.2))
+        ax.set_aspect("equal")
         inner_sizes  = [float(cat_pct[ci, pi]) for ci in range(n_cats)]
         inner_colors = [CATS[ckey]["color"] for ckey in l3_cats]
-        outer_sizes  = [max(float(ind_psi_pct[j, pi]), 0.001)
-                        for j in range(n_total)]
+        outer_vals   = [float(ind_psi_pct[j, pi]) for j in range(n_total)]
+        outer_sizes  = [max(v, 0.001) for v in outer_vals]
 
-        # ── Inner ring — categories ──────────────────────────────────────────
         wedges_inner, _ = ax.pie(
-            inner_sizes,
-            radius=0.62,
-            colors=inner_colors,
-            startangle=90,
+            inner_sizes, radius=0.62, colors=inner_colors, startangle=90,
             wedgeprops=dict(width=0.30, edgecolor="white", linewidth=2.0),
-            labels=None,
-            counterclock=False,
-        )
-
-        # ── Outer ring — indicators ──────────────────────────────────────────
+            labels=None, counterclock=False)
         wedges_outer, _ = ax.pie(
-            outer_sizes,
-            radius=1.18,
-            colors=outer_colors_base,
-            startangle=90,
+            outer_sizes, radius=1.18, colors=outer_colors_base, startangle=90,
             wedgeprops=dict(width=0.52, edgecolor="white", linewidth=1.0),
-            labels=None,
-            counterclock=False,
-        )
+            labels=None, counterclock=False)
 
-        # ── Centre — short process name + PSI ─────────────────────────────────
-        ax.text(0, 0.09, shorts_c[pi],
-                ha="center", va="center", fontsize=16, fontweight="bold",
-                fontfamily="Times New Roman", color="#0D2B5E")
+        # Centre — short process name + PSI
+        ax.text(0, 0.07, shorts_c[pi], ha="center", va="center", fontsize=15,
+                fontweight="bold", fontfamily="Times New Roman", color="#0D2B5E")
         if multi and method_ranks:
-            ax.text(0, -0.12, "PSI  " + f"{psi_scores[pi]:.4f}",
-                    ha="center", va="center", fontsize=8.5,
-                    fontfamily="Times New Roman", color="#444444")
+            ax.text(0, -0.12, f"PSI  {psi_scores[pi]:.4f}", ha="center", va="center",
+                    fontsize=9, fontfamily="Times New Roman", color="#444444")
 
-        # ── Category % labels inside inner ring ─────────────────────────────
+        # Inner ring — category values only; slices too thin for text are
+        # listed under the chart instead
+        small_cats = []
         for ci, (wedge, sz) in enumerate(zip(wedges_inner, inner_sizes)):
-            if sz < 1.0:   # only skip truly invisible slices
+            if round(sz, 1) <= 0.0:
                 continue
-            ang = (wedge.theta1 + wedge.theta2) / 2
-            r_lbl = 0.47
-            x = r_lbl * np.cos(np.deg2rad(ang))
-            y = r_lbl * np.sin(np.deg2rad(ang))
-            # For small slices show only %, for larger show abbrev + %
-            if sz < 5:
-                lbl = f'{sz:.1f}%'
+            if sz < 4.0:
+                small_cats.append(f"{CATS[l3_cats[ci]]['label']} {sz:.1f}%")
+                continue
+            a = np.deg2rad((wedge.theta1 + wedge.theta2) / 2)
+            ax.text(0.47 * np.cos(a), 0.47 * np.sin(a), f"{sz:.1f}%",
+                    ha="center", va="center", fontsize=9,
+                    fontweight="bold", fontfamily="Times New Roman", color="white")
+        if small_cats:
+            ax.text(0, -1.52, "Inner ring: " + ", ".join(small_cats), ha="center",
+                    va="center", fontsize=9, fontfamily="Times New Roman", color="#444444")
+
+        # Outer ring — values inside large wedges, outside (with leader) for small ones
+        outside = {1: [], -1: []}
+        for j, (wedge, val) in enumerate(zip(wedges_outer, outer_vals)):
+            if round(val, 1) <= 0.0:
+                continue
+            a = np.deg2rad((wedge.theta1 + wedge.theta2) / 2)
+            if val >= 4.0:
+                ax.text(0.92 * np.cos(a), 0.92 * np.sin(a), f"{val:.1f}%",
+                        ha="center", va="center", fontsize=10,
+                        fontfamily="Times New Roman",
+                        color=_text_color(outer_colors_base[j]))
             else:
-                lbl = CATS[l3_cats[ci]]['label'][:3] + '\n' + f'{sz:.1f}%'
-            ax.text(x, y, lbl, ha="center", va="center",
-                    fontsize=7.5 if sz >= 5 else 6.5,
-                    fontweight="bold",
-                    fontfamily="Times New Roman", color="white")
+                side = 1 if np.cos(a) >= 0 else -1
+                outside[side].append([1.30 * np.sin(a), a, val])
 
-        # ── Leader lines + labels for ALL outer indicators ────────────────────
-        label_radius = 1.48  # where label anchor sits
-        line_start   = 1.20  # just outside outer ring edge
-        line_end     = 1.36  # end of leader line
+        R_LBL, GAP, Y_MAX = 1.30, 0.115, 1.40
+        for side, items in outside.items():
+            if not items:
+                continue
+            items.sort(key=lambda t: t[0])
+            ys = [t[0] for t in items]
+            for k in range(1, len(ys)):                 # push apart upwards
+                ys[k] = max(ys[k], ys[k - 1] + GAP)
+            over = ys[-1] - Y_MAX
+            if over > 0:                                # shift back into range
+                ys = [y - over for y in ys]
+                for k in range(len(ys) - 2, -1, -1):
+                    ys[k] = min(ys[k], ys[k + 1] - GAP)
+            for (_, a, val), y in zip(items, ys):
+                x = side * max(np.sqrt(max(R_LBL ** 2 - y ** 2, 0.0)), 0.30)
+                x0, y0 = 1.19 * np.cos(a), 1.19 * np.sin(a)
+                ax.plot([x0, x - side * 0.03], [y0, y], color="#888888", lw=0.7)
+                ax.text(x, y, f"{val:.1f}%", ha="left" if side > 0 else "right",
+                        va="center", fontsize=9.5, fontfamily="Times New Roman",
+                        color="#111111")
 
-        for j, (wedge, sz) in enumerate(zip(wedges_outer, outer_sizes)):
-            ang_deg = (wedge.theta1 + wedge.theta2) / 2
-            ang_rad = np.deg2rad(ang_deg)
-            cos_a   = np.cos(ang_rad)
-            sin_a   = np.sin(ang_rad)
-
-            # Leader line: start at outer edge → elbow → label
-            x0 = line_start * cos_a
-            y0 = line_start * sin_a
-            x1 = line_end   * cos_a
-            y1 = line_end   * sin_a
-
-            ax.annotate(
-                "",
-                xy=(x1, y1), xytext=(x0, y0),
-                arrowprops=dict(arrowstyle="-", color="#888888",
-                                lw=0.7, shrinkA=0, shrinkB=0),
-            )
-
-            # Label position — push further out left/right based on angle
-            ha = "left" if cos_a >= 0 else "right"
-            xl = label_radius * cos_a
-            yl = label_radius * sin_a
-
-            short_nm = short_name(ind_labels[j])
-            lbl_txt  = f"{short_nm}  {float(ind_psi_pct[j,pi]):.1f}%"
-
-            ax.text(xl, yl, lbl_txt,
-                    ha=ha, va="center",
-                    fontsize=12.0,
-                    fontfamily="Times New Roman",
-                    color="#111111",
-                    bbox=dict(boxstyle="round,pad=0.18",
-                              fc="white", ec="none", alpha=0.85))
-
-        ax.set_xlim(-1.72, 1.72)
-        ax.set_ylim(-1.72, 1.72)
-        ax.set_title(
-            f"{name}",
-            fontsize=13, fontweight="bold",
-            fontfamily="Times New Roman", color="#0D2B5E", pad=10,
-        )
+        ax.set_xlim(-1.45, 1.45)
+        ax.set_ylim(-1.45, 1.45)
+        ax.set_title(name, fontsize=13, fontweight="bold",
+                     fontfamily="Times New Roman", color="#0D2B5E", pad=6)
         plt.tight_layout()
         mpl_show(fig, alt=f"Contribution donut for {name}")
+
+    # ── Donuts, two per row ───────────────────────────────────────────────────
+    for row_start in range(0, n_proc, 2):
+        cols_d = st.columns(2)
+        for k, pi in enumerate(range(row_start, min(row_start + 2, n_proc))):
+            with cols_d[k]:
+                name = names[pi]
+                if not (np.isfinite(cat_pct[:, pi]).all() and cat_pct[:, pi].sum() > 0):
+                    st.caption(f"{name}: no contribution to chart (its weighted score total is 0).")
+                    continue
+                _draw_donut(pi, name)
 
     # ── Summary tables in expander ────────────────────────────────────────────
     with st.expander("Detailed contribution tables"):
