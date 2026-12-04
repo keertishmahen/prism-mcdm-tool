@@ -3998,30 +3998,6 @@ def step12():
 
     st.dataframe(pd.DataFrame(rows, columns=cols), width="stretch", hide_index=True)
 
-    if "electre" in methods:
-        with st.expander("ELECTRE II calculation details", expanded=False):
-            st.markdown(
-                "<p style='font-family:Times New Roman,serif;font-size:13px;color:#0D2B5E;margin:4px 0;'>"
-                "<i>v</i><sub>ic</sub> = <i>CS</i><sub>ic</sub> / √(Σ<sub>j</sub> <i>CS</i><sub>jc</sub><sup>2</sup>) &nbsp;|&nbsp; "
-                "<i>C</i><sub>ij</sub> = Σ<sub>c: v<sub>ic</sub> ≥ v<sub>jc</sub></sub> <i>w</i><sub>c</sub> &nbsp;|&nbsp; "
-                "<i>D</i><sub>ij</sub> = max<sub>c</sub> max(0, <i>v</i><sub>jc</sub> − <i>v</i><sub>ic</sub>) / <i>L</i>"
-                "</p>"
-                "<p style='font-family:Times New Roman,serif;font-size:13px;color:#0D2B5E;margin:4px 0;'>"
-                "Strong: <i>C</i><sub>ij</sub> &gt; <i>C</i><sub>ji</sub> ∧ [(<i>C</i><sub>ij</sub> ≥ c<sub>1</sub> ∧ <i>D</i><sub>ij</sub> ≤ d<sub>1</sub>) ∨ "
-                "(<i>C</i><sub>ij</sub> ≥ c<sub>2</sub> ∧ <i>D</i><sub>ij</sub> ≤ d<sub>2</sub>)] &nbsp;|&nbsp; "
-                "Weak: <i>C</i><sub>ij</sub> &gt; <i>C</i><sub>ji</sub> ∧ <i>C</i><sub>ij</sub> ≥ c<sub>3</sub> ∧ <i>D</i><sub>ij</sub> ≤ d<sub>1</sub> ∧ not strong "
-                "&nbsp;|&nbsp; <i>E</i><sub>i</sub> = (<i>r</i><sub>i</sub><sup>des</sup> + <i>r</i><sub>i</sub><sup>asc</sup>) / 2"
-                "</p>",
-                unsafe_allow_html=True,
-            )
-            st.caption("Pairwise matrices: row = a_i, column = a_j (diagonal left blank). "
-                       "Lower E_i is better; equal E_i share a rank position.")
-            det = electre_ii(weighted_mat, final_w, return_details=True)
-            cat_labels = [CATS[c]["label"] for c in l3_cats]
-            for title, df in electre_ii_detail_tables(det, names, cat_labels):
-                st.markdown(f"**{title}**")
-                st.dataframe(df, width="stretch", hide_index=isinstance(df.index, pd.RangeIndex))
-
     if not multi:
         st.info("The PSI dot plot needs at least two MCDM methods. Select more in Step 11.")
     if multi:
