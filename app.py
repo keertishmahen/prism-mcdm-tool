@@ -888,11 +888,24 @@ def apply_mpl_style():
 
 apply_mpl_style()
 
-def mpl_show(fig):
-    """Display matplotlib figure in Streamlit and close it."""
+def mpl_show(fig, alt="chart"):
+    """Display a matplotlib figure and close it.
+
+    The PNG is embedded in the page as a base64 data URI instead of using
+    st.pyplot, which serves the picture as a separate /media file that the
+    browser must fetch afterwards; on Streamlit Cloud those fetches can fail
+    and leave a broken-image icon. Same save options as st.pyplot."""
     apply_mpl_style()
-    st.pyplot(fig, width="stretch")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=200, bbox_inches="tight")
     plt.close(fig)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    alt_txt = str(alt).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+    st.markdown(
+        f'<img src="data:image/png;base64,{b64}" alt="{alt_txt}" '
+        f'style="width:100%;height:auto;display:block;">',
+        unsafe_allow_html=True,
+    )
 
 
 CAT_SHORT = {
@@ -6606,7 +6619,7 @@ def analytics_combined_contribution():
             fontfamily="Times New Roman", color="#0D2B5E", pad=10,
         )
         plt.tight_layout()
-        mpl_show(fig)
+        mpl_show(fig, alt=f"Contribution donut for {name}")
 
     # ── Summary tables in expander ────────────────────────────────────────────
     with st.expander("Detailed contribution tables"):
