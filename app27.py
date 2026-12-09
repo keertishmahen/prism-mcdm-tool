@@ -315,6 +315,25 @@ span[class*="material-symbols"],
 footer {{visibility: hidden;}}
 [data-testid="stToolbar"] {{visibility: hidden; height: 0;}}
 
+/* ── Progress sidebar always visible on desktop ── */
+[data-testid="stSidebarCollapseButton"] {{ display: none !important; }}
+@media (min-width: 768px) {{
+    [data-testid="stSidebar"][aria-expanded="false"] {{
+        transform: none !important;
+        margin-left: 0 !important;
+        left: 0 !important;
+        width: 300px !important;
+        min-width: 300px !important;
+        max-width: 300px !important;
+        visibility: visible !important;
+    }}
+    [data-testid="stExpandSidebarButton"] {{ display: none !important; }}
+}}
+/* Small screens (sidebar overlays): keep the reopen button visible */
+[data-testid="stExpandSidebarButton"],
+[data-testid="collapsedControl"] {{ visibility: visible !important; }}
+[data-testid="stExpandSidebarButton"] span {{ color: #0D2B5E !important; }}
+
 /* ── Main content area ── */
 [data-testid="stAppViewContainer"] > .main {{
     background: {_BRAND_BG} !important;
