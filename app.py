@@ -3600,17 +3600,16 @@ def step5():
     with dc1:
         if st.button("💾 Save draft", key="save_draft_btn",
                      help="Saves all entered values in memory. Restores them if you navigate away."):
+            # The editors' current values are copied into indicator_values on every
+            # rerun; st.session_state["editor_<cat>"] only holds the widget's edit
+            # record (a dict), not the table, so it can't be saved directly.
             draft = {}
+            n_alt = len(names)
             for ckey in ordered_sel_cats():
-                editor_key = f"editor_{ckey}"
-                seed_key   = f"editor_seed_{ckey}"
-                if editor_key in st.session_state:
-                    df = st.session_state[editor_key]
-                elif seed_key in st.session_state:
-                    df = st.session_state[seed_key]
-                else:
-                    continue
-                draft[ckey] = {"ids": _indicator_ids(ckey), "values": df.values.tolist()}
+                ind_names, _, _ = get_full_indicators(ckey)
+                values = [[float(st.session_state.indicator_values.get((ckey, j, pi), 0.0))
+                           for pi in range(n_alt)] for j in range(len(ind_names))]
+                draft[ckey] = {"ids": _indicator_ids(ckey), "values": values}
             st.session_state["_step5_draft"] = draft
             st.success("Draft saved — values preserved across navigation.")
     with dc2:
@@ -3635,6 +3634,9 @@ def step5():
                 df = pd.DataFrame(values, index=rows,
                                   columns=st.session_state.proc_names)
                 st.session_state[f"editor_seed_{ckey}"] = df
+                # Drop the old edit record so earlier cell edits are not
+                # re-applied on top of the loaded values.
+                st.session_state.pop(f"editor_{ckey}", None)
                 for j in range(len(ind_names)):
                     for pi in range(n_alt):
                         st.session_state.indicator_values[(ckey, j, pi)] = values[j][pi]
