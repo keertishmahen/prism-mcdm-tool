@@ -19,6 +19,7 @@ import functools
 import itertools
 import os
 import base64
+from html import escape as _esc
 import numpy as np
 import pandas as pd
 import matplotlib
@@ -1522,7 +1523,7 @@ def calc_psi(method_ranks, methods, p):
 def get_category_weights(mat, weight_methods):
     """
     Compute category weights using Generalised Power Mean Consolidation across the
-    selected objective weighting methods, using the case chosen in Step 10
+    selected objective weighting methods, using the case chosen in Step 11
     (session key gpm_forward_p; default p = 1, arithmetic).
     """
     k = mat.shape[0]
@@ -1540,7 +1541,7 @@ def get_category_weights(mat, weight_methods):
 
 def current_final_weights():
     """Category weights for the analysis in progress: the power-mean case picked for it
-    (gpm_override_p) or, when none is set, the case carried forward from Step 10."""
+    (gpm_override_p) or, when none is set, the case carried forward from Step 11."""
     p = st.session_state.get("gpm_override_p")
     if p is None:
         return st.session_state.final_cat_weights
@@ -1566,7 +1567,7 @@ def baseline_method_ranks(methods):
 
 def gpm_picker(key, title="Power mean for weight consolidation"):
     """Let the user choose which power-mean case an analysis uses (default: the case
-    carried forward from Step 10). Returns the exponent p."""
+    carried forward from Step 11). Returns the exponent p."""
     fwd_p = float(st.session_state.get("gpm_forward_p", 1.0))
     if len(st.session_state.get("sel_weight_methods", ())) < 2:
         return fwd_p
@@ -1576,7 +1577,7 @@ def gpm_picker(key, title="Power mean for weight consolidation"):
     choice = st.selectbox(
         title, labels, index=idx, key=f"gpm_pick_{key}",
         help="Entropy, CRITIC and CILOS weights are consolidated with this power mean "
-             "inside this analysis. The default is the case carried forward from Step 10.")
+             "inside this analysis. The default is the case carried forward from Step 11.")
     return {lab: pp for pp, lab in GPM_CASES}[choice]
 
 
@@ -1621,7 +1622,7 @@ def get_combinations(cats_list):
 
 
 def _compute_combo_rank_grid(l3_cats, cat_scores, methods, combo_p=0.5):
-    """Recompute category-combination rank grid (same logic as Step 12)."""
+    """Recompute category-combination rank grid (same logic as Step 13)."""
     combos = get_combinations(l3_cats)
     n_proc = st.session_state.n_proc
     rank_grid = np.zeros((n_proc, len(combos)), dtype=int)
@@ -1749,27 +1750,27 @@ def _build_decision_support_tables(winner_info):
         if pr == 1 and not winner_info.get("is_tied"):
             strengths.append({
                 "Evidence": "PSI compromise rank",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": "Rank 1",
                 "Interpretation": "Leading overall ranking",
             })
         elif winner_info.get("is_tied"):
             strengths.append({
                 "Evidence": "PSI compromise rank",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": f"Tied rank 1 ({len(winner_info.get('tied_names', []))} alternatives)",
                 "Interpretation": "Shared top position — review tie-breaker evidence",
             })
             weaknesses.append({
                 "Area": "PSI compromise rank",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": "Tied at rank 1",
                 "Impact": "No unique overall winner on headline PSI",
             })
         else:
             weaknesses.append({
                 "Area": "PSI compromise rank",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": f"Rank {pr}",
                 "Impact": "Not the top PSI-ranked alternative",
             })
@@ -1792,14 +1793,14 @@ def _build_decision_support_tables(winner_info):
         if w_rank == 1 and best_idx == wi:
             strengths.append({
                 "Evidence": f"{label} score",
-                "Source": "Step 8",
+                "Source": "Step 9",
                 "Result": f"{w_score:.4f} (Rank 1 of {n_proc})",
                 "Interpretation": f"Strongest on {label.lower()}",
             })
         elif w_rank > 1:
             weaknesses.append({
                 "Area": f"{label} category",
-                "Source": "Step 8",
+                "Source": "Step 9",
                 "Result": f"Rank {w_rank} ({w_score:.4f} vs best {best_score:.4f})",
                 "Impact": f"Below best on {label.lower()}",
             })
@@ -1809,14 +1810,14 @@ def _build_decision_support_tables(winner_info):
         if r == 1:
             strengths.append({
                 "Evidence": f"{METHOD_LABELS[m]} rank",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": "Rank 1",
                 "Interpretation": "Top-ranked on this MCDM method",
             })
         else:
             weaknesses.append({
                 "Area": METHOD_LABELS[m],
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": f"Rank {r}",
                 "Impact": "Not top on all MCDM methods",
             })
@@ -1828,7 +1829,7 @@ def _build_decision_support_tables(winner_info):
         if rank1_count > 0:
             strengths.append({
                 "Evidence": "Category combinations",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": f"Rank 1 in {rank1_count} of {n_combos} combinations",
                 "Interpretation": "Robust across stakeholder category views",
             })
@@ -1841,16 +1842,16 @@ def _build_decision_support_tables(winner_info):
         for r, lbl in bad_combos[:5]:
             weaknesses.append({
                 "Area": f"{lbl} combo",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": f"Rank {r}",
                 "Impact": "Sensitive to this category subset",
             })
         if len(bad_combos) > 5:
             weaknesses.append({
                 "Area": "Other combinations",
-                "Source": "Step 12",
+                "Source": "Step 13",
                 "Result": f"{len(bad_combos) - 5} more combos with rank > 1",
-                "Impact": "See Step 12 combination chart for full profile",
+                "Impact": "See Step 13 combination chart for full profile",
             })
 
     mc_psi = st.session_state.get("mc_psi_rank_counts")
@@ -1860,14 +1861,14 @@ def _build_decision_support_tables(winner_info):
         if pct_rank1 >= 50:
             strengths.append({
                 "Evidence": "Monte Carlo PSI stability",
-                "Source": "Step 13",
+                "Source": "Step 14",
                 "Result": f"Rank 1 in {pct_rank1:.1f}% of draws",
                 "Interpretation": "Stable under weight uncertainty",
             })
         else:
             weaknesses.append({
                 "Area": "Monte Carlo PSI stability",
-                "Source": "Step 13",
+                "Source": "Step 14",
                 "Result": f"Rank 1 in only {pct_rank1:.1f}% of draws",
                 "Impact": "Ranking sensitive to weight uncertainty",
             })
@@ -1877,9 +1878,9 @@ def _build_decision_support_tables(winner_info):
         val_label = val_choice.split(". ", 1)[-1] if ". " in val_choice else val_choice
         strengths.append({
             "Evidence": "Verification reviewed",
-            "Source": "Step 13",
+            "Source": "Step 14",
             "Result": val_label,
-            "Interpretation": "Robustness check reviewed — see Step 13 for details",
+            "Interpretation": "Robustness check reviewed — see Step 14 for details",
         })
 
     aux_choice = st.session_state.get("auxiliary_radio", "None - skip")
@@ -1887,9 +1888,9 @@ def _build_decision_support_tables(winner_info):
         aux_label = aux_choice.split(". ", 1)[-1] if ". " in aux_choice else aux_choice
         strengths.append({
             "Evidence": "Analytics reviewed",
-            "Source": "Step 14",
+            "Source": "Step 15",
             "Result": aux_label,
-            "Interpretation": "Supplementary analysis reviewed — see Step 14 for details",
+            "Interpretation": "Supplementary analysis reviewed — see Step 15 for details",
         })
 
     if not strengths:
@@ -1938,6 +1939,7 @@ def init_state():
         "outliers_acknowledged": False,
         "validation_choice": "None - skip verification",
         "disabled_indicators": set(),  # set of (ckey, j) tuples
+        "dqa_scores": {},  # (ckey, indicator name) -> [R, C, TC, GC, TeC]
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -2009,6 +2011,117 @@ def get_raw_matrix(ckey):
     return raw, benefits
 
 
+# ── Data quality assessment (pedigree matrix, Weidema & Wesnæs 1996) ─────────
+DQA_CRITERIA = [
+    ("R", "Reliability"),
+    ("C", "Completeness"),
+    ("TC", "Temporal correlation"),
+    ("GC", "Geographical correlation"),
+    ("TeC", "Further technological correlation"),
+]
+DQA_SCORES = [1, 2, 3, 4, 5]
+# 1 = highest assessed data quality ... 5 = lowest
+DQA_COLORS = {1: "#C6E5D3", 2: "#E3EFD0", 3: "#F5E6A8", 4: "#EDC491", 5: "#E9A3A0"}
+DQA_EMPTY_COLOR = "#EEF1F5"
+DQA_GUIDE = {
+    "Reliability": [
+        "Verified data based on measurements",
+        "Verified data partly based on assumptions, or non-verified data based on measurements",
+        "Non-verified data partly based on qualified estimates",
+        "Qualified estimate (e.g. by an industrial expert)",
+        "Non-qualified estimate",
+    ],
+    "Completeness": [
+        "Representative data from all relevant sites, over an adequate period to even out normal fluctuations",
+        "Representative data from more than 50% of the relevant sites, over an adequate period",
+        "Representative data from only some sites (well below 50%), or from more than 50% of sites but over shorter periods",
+        "Representative data from only one relevant site, or from some sites but over shorter periods",
+        "Representativeness unknown, or data from a small number of sites over shorter periods",
+    ],
+    "Temporal correlation": [
+        "Less than 3 years of difference to the period of study",
+        "Less than 6 years of difference",
+        "Less than 10 years of difference",
+        "Less than 15 years of difference",
+        "Age of data unknown, or more than 15 years of difference",
+    ],
+    "Geographical correlation": [
+        "Data from the area under study",
+        "Average data from a larger area that includes the area under study",
+        "Data from an area with similar production conditions",
+        "Data from an area with slightly similar production conditions",
+        "Data from an unknown or distinctly different area",
+    ],
+    "Further technological correlation": [
+        "Data from the enterprises, processes and materials under study",
+        "Data from the processes and materials under study, but from different enterprises",
+        "Data from the processes and materials under study, but from a different technology",
+        "Data on related processes or materials",
+        "Data on related processes at laboratory scale, or from a different technology",
+    ],
+}
+
+
+def dqa_color(value):
+    """Fill colour for a DQA score or average (averages use the nearest score)."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return DQA_EMPTY_COLOR
+    return DQA_COLORS[int(min(max(np.floor(float(value) + 0.5), 1), 5))]
+
+
+def dqa_rows():
+    """One row per indicator in display order:
+    (category key, indicator name, [R, C, TC, GC, TeC] with None for missing, average or None)."""
+    stored = st.session_state.get("dqa_scores", {})
+    rows = []
+    for ckey in ordered_sel_cats():
+        ind_names, _, _ = get_full_indicators(ckey)
+        for iname in ind_names:
+            vals = list(stored.get((ckey, iname), [None] * len(DQA_CRITERIA)))
+            vals = [int(v) if v in DQA_SCORES else None for v in vals]
+            given = [v for v in vals if v is not None]
+            avg = float(np.mean(given)) if given else None
+            rows.append((ckey, iname, vals, avg))
+    return rows
+
+
+def dqa_matrix_html(rows):
+    """Colour-coded data quality assessment matrix (HTML, CSS grid)."""
+    grid = ("display:grid;grid-template-columns:minmax(150px,2.2fr) repeat(6,minmax(44px,1fr));"
+            "column-gap:6px;align-items:center;")
+    pill = ("border-radius:6px;padding:6px 0;text-align:center;font-size:13px;color:#1A202C;")
+    hdr_cell = "text-align:center;font-size:13px;font-weight:700;color:#1A202C;padding-bottom:4px;"
+    head = "".join(f"<div style='{hdr_cell}' title='{name}'>{abbr}</div>" for abbr, name in DQA_CRITERIA)
+    html = [
+        "<div style='background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:14px 16px;'>",
+        "<div style='font-size:17px;font-weight:700;color:#1A202C;'>Data quality assessment matrix</div>",
+        "<div style='font-size:14px;color:#4A5568;margin:4px 0 12px 0;'>"
+        "Lower scores indicate higher assessed data quality</div>",
+        f"<div style='{grid}'><div></div>{head}<div style='{hdr_cell}'>Avg.</div></div>",
+    ]
+    prev_cat = None
+    for ckey, iname, vals, avg in rows:
+        if prev_cat is not None and ckey != prev_cat:
+            html.append("<div style='border-top:1px solid #E2E8F0;margin:6px 0;'></div>")
+        prev_cat = ckey
+        cells = "".join(
+            f"<div style='{pill}background:{dqa_color(v)};'>{v if v is not None else '–'}</div>"
+            for v in vals)
+        avg_txt = f"{avg:.1f}" if avg is not None else "–"
+        html.append(
+            f"<div style='{grid}margin:4px 0;'>"
+            f"<div style='font-size:14px;color:#1A202C;padding-right:8px;'>{_esc(iname)}</div>{cells}"
+            f"<div style='{pill}background:{dqa_color(avg)};'>{avg_txt}</div></div>")
+    swatches = "".join(
+        f"<span style='display:inline-block;width:20px;height:20px;border-radius:5px;"
+        f"background:{DQA_COLORS[s]};margin:0 3px;vertical-align:middle;' title='{s}'></span>"
+        for s in DQA_SCORES)
+    html.append(
+        "<div style='text-align:center;font-size:14px;color:#4A5568;margin-top:12px;'>"
+        f"Higher quality&nbsp;&nbsp;{swatches}&nbsp;&nbsp;Lower quality</div></div>")
+    return "".join(html)
+
+
 def _indicator_ids(ckey):
     """Stable ids of the indicators in get_full_indicators order (position j -> id)."""
     disabled = st.session_state.get("disabled_indicators", set())
@@ -2062,7 +2175,7 @@ _DERIVED_RESULT_KEYS = (
 
 
 def _results_signature():
-    """Every input the Step 12 results depend on."""
+    """Every input the Step 13 results depend on."""
     ss = st.session_state
     return (
         _indicator_values_fingerprint(),
@@ -2142,24 +2255,31 @@ def compute_category_score_from_raw(ckey, raw_override=None):
 
 STEP_LABELS = [
     "1. Alternatives", "2. Categories", "3. Custom indicators", "4. Units",
-    "5. Indicators", "6. Correlation check", "7. MEREC weights",
-    "8. Category scores", "9. Level 3 categories", "10. Category weights",
-    "11. MCDM methods", "12. Results", "13. Verification (optional)",
-    "14. Analytics (optional)", "15. Decision support",
+    "5. Indicators", "6. Data quality", "7. Correlation check", "8. MEREC weights",
+    "9. Category scores", "10. Level 3 categories", "11. Category weights",
+    "12. MCDM methods", "13. Results", "14. Verification (optional)",
+    "15. Analytics (optional)", "16. Decision support",
 ]
 
 HOW_TO_USE_STEPS = [
     ("1–5", "Problem definition", "Name alternatives, select sustainability categories, configure indicators and units, then enter raw values in the decision matrix."),
-    ("6", "Correlation check", "Review within-category indicator correlations and acknowledge before proceeding."),
-    ("7–8", "Indicator processing", "Review MEREC weights, then inspect category scores (radar chart when multiple categories are selected)."),
-    ("9–11", "Decision aggregation", "Choose Level 3 categories, select inter-category weighting methods, then pick MCDM methods for ranking."),
-    ("12", "Results", "Compare MCDM rankings, PSI compromise scores, and category-combination sensitivity."),
-    ("13", "Verification (optional)", "Run robustness checks — weight sensitivity, normalisation, Monte Carlo, bootstrap, and more."),
-    ("14", "Analytics (optional)", "Contribution analysis, leave-one-out tests, and stakeholder preference simulation."),
-    ("15", "Decision support", "Review the recommended winner with structured strengths and weaknesses tables, then download the full Excel report (Steps 1–15)."),
+    ("6", "Data quality assessment", "Score every indicator from 1 (best) to 5 (worst) on reliability, completeness, and temporal, geographical and technological correlation (pedigree matrix)."),
+    ("7", "Correlation check", "Review within-category indicator correlations and acknowledge before proceeding."),
+    ("8–9", "Indicator processing", "Review MEREC weights, then inspect category scores (radar chart when multiple categories are selected)."),
+    ("10–12", "Decision aggregation", "Choose Level 3 categories, select inter-category weighting methods, then pick MCDM methods for ranking."),
+    ("13", "Results", "Compare MCDM rankings, PSI compromise scores, and category-combination sensitivity."),
+    ("14", "Verification (optional)", "Run robustness checks — weight sensitivity, normalisation, Monte Carlo, bootstrap, and more."),
+    ("15", "Analytics (optional)", "Contribution analysis, leave-one-out tests, and stakeholder preference simulation."),
+    ("16", "Decision support", "Review the recommended winner with structured strengths and weaknesses tables, then download the full Excel report (Steps 1–16)."),
 ]
 
 METHOD_DESCRIPTIONS = [
+    {
+        "Method": "Data quality assessment (pedigree matrix)",
+        "Stage": "Indicator processing",
+        "Plain-language description": "Scores the data behind each indicator from 1 (highest quality) to 5 (lowest) on reliability, completeness, and temporal, geographical and technological correlation, and averages the five scores.",
+        "Role in PRISM": "Documents the quality of the input data in Step 6; it does not change weights or rankings.",
+    },
     {
         "Method": "MEREC",
         "Stage": "Indicator processing",
@@ -2230,7 +2350,7 @@ METHOD_DESCRIPTIONS = [
         "Method": "PSI",
         "Stage": "Compromise ranking",
         "Plain-language description": "Performance Stability Index — balances average rank (performance) with rank consistency (stability) across MCDM methods.",
-        "Role in PRISM": "Produces the final compromise ranking at p = 0.50 in Step 12.",
+        "Role in PRISM": "Produces the final compromise ranking at p = 0.50 in Step 13.",
     },
     {
         "Method": "PSI-combo",
@@ -2280,9 +2400,9 @@ def how_to_use_page():
     st.markdown(
         "<p class='prism-about-body' style='font-family:Inter,sans-serif;"
         "font-size:11pt;line-height:1.75;color:#1A202C;margin-bottom:16px;'>"
-        "Follow the guided workflow from Step 1 through Step 15. "
-        "Steps 1–12 cover the core assessment; Steps 13–14 are optional verification "
-        "and analytics; Step 15 provides decision support and the full Excel report."
+        "Follow the guided workflow from Step 1 through Step 16. "
+        "Steps 1–13 cover the core assessment; Steps 14–15 are optional verification "
+        "and analytics; Step 16 provides decision support and the full Excel report."
         "</p>",
         unsafe_allow_html=True,
     )
@@ -2305,7 +2425,7 @@ def how_to_use_page():
         "Save indicator drafts in Step 5 if you need to navigate away. "
         "Negative values and statistical outliers (&gt;2 SD) are flagged for review before proceeding. "
         "Run at least one verification check before finalising a recommendation. "
-        "Use Step 15 Decision support for a structured winner summary."
+        "Use Step 16 Decision support for a structured winner summary."
         "</p></div>",
         unsafe_allow_html=True,
     )
@@ -2334,14 +2454,14 @@ def _write_df_to_sheet(ws, df, start_row, hdr_font, hdr_fill, hdr_align, body_fo
 
 
 def _render_excel_download_button(key_suffix=""):
-    """Render Step 15 full-workbook download button."""
+    """Render Step 16 full-workbook download button."""
     key = f"excel_download_{key_suffix}" if key_suffix else "excel_download"
     cache_key = f"_excel_report_buf_{key_suffix or 'default'}"
     if not OPENPYXL_OK:
         st.caption("Install openpyxl to enable Excel export.")
         return
     if not st.session_state.get("last_method_ranks"):
-        st.info("Complete Step 12 first to generate the full Excel report.")
+        st.info("Complete Step 13 first to generate the full Excel report.")
         return
     ss = st.session_state
     fingerprint = (
@@ -2357,7 +2477,7 @@ def _render_excel_download_button(key_suffix=""):
         excel_buf = ss[cache_key]["buf"]
         fname = f"PRISM_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
         st.download_button(
-            label="Download full Excel report (Steps 1–15)",
+            label="Download full Excel report (Steps 1–16)",
             data=excel_buf,
             file_name=fname,
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -2472,9 +2592,37 @@ def build_excel_report():
             row += 1
     auto_width(ws2)
 
-    # ── Sheet: Step 6 Correlation ─────────────────────────────────────────────
-    ws_corr = wb.create_sheet("6. Correlation")
-    add_title(ws_corr, "Step 6 — Within-category Spearman correlation")
+    # ── Sheet: Step 6 Data quality assessment ─────────────────────────────────
+    dqa = dqa_rows()
+    if any(v is not None for _, _, vals, _ in dqa for v in vals):
+        ws_dq = wb.create_sheet("6. Data Quality")
+        add_title(ws_dq, "Step 6 — Data quality assessment (pedigree matrix; 1 = highest quality, 5 = lowest)")
+        hdr = ["Category", "Indicator"] + [f"{name} ({abbr})" for abbr, name in DQA_CRITERIA] + ["Average"]
+        for ci, h in enumerate(hdr, 1):
+            ws_dq.cell(3, ci, h)
+        style_header(ws_dq, 3, len(hdr))
+        for ri, (ckey, iname, vals, avg) in enumerate(dqa, start=4):
+            ws_dq.cell(ri, 1, CATS[ckey]["label"])
+            ws_dq.cell(ri, 2, iname)
+            cells = vals + [round(avg, 1) if avg is not None else None]
+            for k, v in enumerate(cells):
+                ws_dq.cell(ri, 3 + k, v if v is not None else "–")
+            style_body(ws_dq, ri, len(hdr))
+            for k, v in enumerate(cells):
+                ws_dq.cell(ri, 3 + k).fill = PatternFill(
+                    "solid", fgColor=dqa_color(v).lstrip("#"))
+        r_key = 4 + len(dqa) + 1
+        ws_dq.cell(r_key, 1, "Colour key").font = BODY_FONT
+        for k, s in enumerate(DQA_SCORES):
+            c = ws_dq.cell(r_key, 3 + k, s)
+            c.font = BODY_FONT
+            c.alignment = BODY_ALIGN
+            c.fill = PatternFill("solid", fgColor=DQA_COLORS[s].lstrip("#"))
+        auto_width(ws_dq)
+
+    # ── Sheet: Step 7 Correlation ─────────────────────────────────────────────
+    ws_corr = wb.create_sheet("7. Correlation")
+    add_title(ws_corr, "Step 7 — Within-category Spearman correlation")
     corr_row = 3
     flagged_rows = []
     for ckey in ordered_sel_cats():
@@ -2592,7 +2740,7 @@ def build_excel_report():
     methods = list(ss.sel_mcdm_methods) or ALL_MCDM_KEYS
     mr = ss.get("last_method_ranks", {})
     if mr:
-        ws6 = wb.create_sheet("12. MCDM Results")
+        ws6 = wb.create_sheet("13. MCDM Results")
         add_title(ws6, "MCDM Rankings and PSI Compromise Rank")
         headers = ["Alternative"] + [METHOD_LABELS[m] for m in methods]
         if len(methods) > 1:
@@ -2625,7 +2773,7 @@ def build_excel_report():
         fw = np.asarray(ss.final_cat_weights, dtype=float)
         wm_e = np.array([ss.cat_scores[c] * fw[i] for i, c in enumerate(l3_cats)])
         det_e = electre_ii(wm_e, fw, return_details=True)
-        ws6b = wb.create_sheet("12. ELECTRE II Details")
+        ws6b = wb.create_sheet("13. ELECTRE II Details")
         add_title(ws6b, "ELECTRE II — intermediate results (row = a_i, column = a_j)")
         r = 3
         for title, df in electre_ii_detail_tables(
@@ -2653,7 +2801,7 @@ def build_excel_report():
 
     # ── Sheet 7: PSI Curve Data ───────────────────────────────────────────────
     if mr and len(methods) > 1:
-        ws7 = wb.create_sheet("12. PSI Curve Data")
+        ws7 = wb.create_sheet("13. PSI Curve Data")
         add_title(ws7, "PSI Score vs p Value")
         headers = ["p value"] + names
         for ci, h in enumerate(headers, 1):
@@ -2670,13 +2818,13 @@ def build_excel_report():
             style_body(ws7, ri, len(headers))
         auto_width(ws7)
 
-    # ── Sheet: Step 13 Verification ─────────────────────────────────────────────
+    # ── Sheet: Step 14 Verification ─────────────────────────────────────────────
     if mr:
         if not ss.get("validation_dashboard_results"):
             compute_sensitivity_dashboard(force=False)
         dashboard = ss.get("validation_dashboard_results")
-        ws13 = wb.create_sheet("13. Verification")
-        add_title(ws13, "Step 13 — Sensitivity verification dashboard")
+        ws13 = wb.create_sheet("14. Verification")
+        add_title(ws13, "Step 14 — Sensitivity verification dashboard")
         row_v = 3
         if dashboard:
             summary_rows = [
@@ -2711,7 +2859,7 @@ def build_excel_report():
             ws13.cell(3, 1, "Verification dashboard not available.").font = BODY_FONT
         auto_width(ws13)
 
-    # ── Sheet: Step 14 Analytics ──────────────────────────────────────────────
+    # ── Sheet: Step 15 Analytics ──────────────────────────────────────────────
     analytics_parts = []
     cat_contrib = ss.get("export_cat_contrib")
     if cat_contrib is not None and not getattr(cat_contrib, "empty", True):
@@ -2720,8 +2868,8 @@ def build_excel_report():
     if stakeholder is not None and not getattr(stakeholder, "empty", True):
         analytics_parts.append(("Stakeholder preference simulation", stakeholder))
     if analytics_parts or mr:
-        ws14 = wb.create_sheet("14. Analytics")
-        add_title(ws14, "Step 14 — Analytics (optional)")
+        ws14 = wb.create_sheet("15. Analytics")
+        add_title(ws14, "Step 15 — Analytics (optional)")
         row_a = 3
         if analytics_parts:
             for title, df in analytics_parts:
@@ -2737,13 +2885,13 @@ def build_excel_report():
             ws14.cell(3, 1, "No analytics tools were run in this session.").font = BODY_FONT
         auto_width(ws14)
 
-    # ── Sheet: Step 15 Decision Support ───────────────────────────────────────
+    # ── Sheet: Step 16 Decision Support ───────────────────────────────────────
     if mr:
         methods_ds = list(ss.sel_mcdm_methods) or list(mr.keys())
         winner_info = _resolve_overall_winner(names, mr, methods_ds)
         summary, strengths, weaknesses, profile = _build_decision_support_tables(winner_info)
-        ws15 = wb.create_sheet("15. Decision Support")
-        add_title(ws15, "Step 15 — Decision support")
+        ws15 = wb.create_sheet("16. Decision Support")
+        add_title(ws15, "Step 16 — Decision support")
         row_d = 3
         sections = [
             ("Overall recommendation", pd.DataFrame(summary)),
@@ -2788,11 +2936,11 @@ with st.sidebar:
 
     SECTIONS = {
         "Problem Definition": [1, 2, 3, 4, 5],
-        "Indicator Processing": [6, 7, 8],
-        "Decision Aggregation": [9, 10, 11, 12],
-        "Verification": [13],
-        "Analytics": [14],
-        "Decision Support": [15],
+        "Indicator Processing": [6, 7, 8, 9],
+        "Decision Aggregation": [10, 11, 12, 13],
+        "Verification": [14],
+        "Analytics": [15],
+        "Decision Support": [16],
     }
 
     total_steps = len(STEP_LABELS)
@@ -2918,7 +3066,7 @@ def landing_page():
             "<div class='prism-card'>"
             "<span class='prism-step-pill'>Reporting</span>"
             "<h4>Audit-ready outputs</h4>"
-            "<p>Download a full Excel workbook at Step 15 covering inputs, "
+            "<p>Download a full Excel workbook at Step 16 covering inputs, "
             "weights, rankings, verification, and decision support for "
             "stakeholder communication.</p></div>",
             unsafe_allow_html=True,
@@ -3524,8 +3672,91 @@ def step5():
                 st.rerun()
 
 
+def step_dqa():
+    st.header("Step 6 - Data quality assessment")
+    ss = st.session_state
+    ss.setdefault("dqa_scores", {})
+
+    st.markdown(
+        "Score the data behind each indicator on the five pedigree-matrix criteria, from "
+        "**1 (highest quality)** to **5 (lowest quality)**. The average is calculated for each "
+        "indicator. The scores document data quality; they do not change the weights or rankings."
+    )
+    with st.expander("Scoring guide (pedigree matrix)", expanded=False):
+        guide = pd.DataFrame(
+            {f"{name} ({abbr})": DQA_GUIDE[name] for abbr, name in DQA_CRITERIA},
+            index=pd.Index(DQA_SCORES, name="Score"),
+        )
+        st.dataframe(guide, width="stretch")
+
+    # Editable scores: the base table is rebuilt only when the indicator list changes,
+    # so entered values are not reset on each rerun.
+    keys = []
+    for ckey in ordered_sel_cats():
+        ind_names, _, _ = get_full_indicators(ckey)
+        keys += [(ckey, iname) for iname in ind_names]
+    sig = tuple(keys)
+    if ss.get("_dqa_sig") != sig:
+        base = pd.DataFrame({
+            "Category": [CATS[ck]["label"] for ck, _ in keys],
+            "Indicator": [iname for _, iname in keys],
+        })
+        for ci, (abbr, _) in enumerate(DQA_CRITERIA):
+            base[abbr] = pd.Series(
+                [(ss.dqa_scores.get(k) or [None] * len(DQA_CRITERIA))[ci] for k in keys],
+                dtype="float")  # missing scores (NaN) show as blank cells
+        ss["_dqa_base"] = base
+        ss["_dqa_sig"] = sig
+        ss.pop("dqa_editor", None)
+
+    col_cfg = {
+        "Category": st.column_config.TextColumn("Category", disabled=True),
+        "Indicator": st.column_config.TextColumn("Indicator", disabled=True),
+    }
+    for abbr, name in DQA_CRITERIA:
+        col_cfg[abbr] = st.column_config.NumberColumn(
+            abbr, help=f"{name}: whole number from 1 (highest quality) to 5 (lowest)",
+            min_value=1, max_value=5, step=1, format="%d", required=False, width="small")
+    st.markdown("**Enter scores**")
+    edited = st.data_editor(
+        ss["_dqa_base"], key="dqa_editor", column_config=col_cfg,
+        hide_index=True, num_rows="fixed", width="stretch",
+        height=min(33 * len(keys) + 42, 900))
+
+    def _as_score(v):
+        try:
+            v = int(float(v))
+        except (TypeError, ValueError):
+            return None
+        return v if v in DQA_SCORES else None
+
+    for ri, k in enumerate(keys):
+        ss.dqa_scores[k] = [_as_score(edited.iloc[ri][abbr]) for abbr, _ in DQA_CRITERIA]
+
+    rows = dqa_rows()
+    st.markdown(dqa_matrix_html(rows), unsafe_allow_html=True)
+
+    st.divider()
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("<- Back", key="dqa_back"):
+            ss.step = 5
+            st.rerun()
+    with c2:
+        if st.button("Next ->", type="primary", key="dqa_next"):
+            incomplete = [iname for _, iname, vals, _ in rows if any(v is None for v in vals)]
+            if incomplete:
+                n_missing = sum(v is None for _, _, vals, _ in rows for v in vals)
+                shown = ", ".join(incomplete[:5]) + (" …" if len(incomplete) > 5 else "")
+                st.error(f"{n_missing} score(s) still missing for {len(incomplete)} indicator(s): "
+                         f"{shown}. Every indicator needs all five scores before continuing.")
+            else:
+                ss.step = 7
+                st.rerun()
+
+
 def step6():
-    st.header("Step 6 - Within-category correlation analysis")
+    st.header("Step 7 - Within-category correlation analysis")
 
     names = st.session_state.proc_names
     n_proc = len(names)
@@ -3594,13 +3825,13 @@ def step6():
     c1, c2 = st.columns(2)
     with c1:
         if st.button("<- Back"):
-            st.session_state.step = 5
+            st.session_state.step = 6
             st.rerun()
     with c2:
         if st.button("Accept and proceed ->", type="primary"):
             st.session_state.corr_acknowledged = True
             compute_level2()
-            st.session_state.step = 7
+            st.session_state.step = 8
             st.rerun()
 
 
@@ -3639,16 +3870,16 @@ def compute_level2():
 
 
 # ============================================================================
-# STEP 7 - MEREC WEIGHTS
+# STEP 8 - MEREC WEIGHTS
 # FIX 4: only the single, final MEREC weight column is shown; per-process
 # intermediate normalisation columns are no longer displayed.
 # ============================================================================
 
 def step7():
-    st.header("Step 7 - MEREC weights")
+    st.header("Step 8 - MEREC weights")
 
     st.caption("Category scores use linear sum-based (N2) normalisation as the baseline. "
-               "Its sensitivity to other normalisation methods is tested in Step 13, check 5.")
+               "Its sensitivity to other normalisation methods is tested in Step 14, check 5.")
 
     for ckey in ordered_sel_cats():
         cat = CATS[ckey]
@@ -3671,11 +3902,11 @@ def step7():
     c1, c2 = st.columns(2)
     with c1:
         if st.button("<- Back"):
-            st.session_state.step = 6
+            st.session_state.step = 7
             st.rerun()
     with c2:
         if st.button("View category scores ->", type="primary"):
-            st.session_state.step = 8
+            st.session_state.step = 9
             st.rerun()
 
 
@@ -3728,7 +3959,7 @@ def _step8_category_radar_figure(names, cat_keys, cat_scores):
 
 
 def step8():
-    st.header("Step 8 - Category scores")
+    st.header("Step 9 - Category scores")
 
     names = st.session_state.proc_names
     cat_keys = ordered_sel_cats()
@@ -3765,16 +3996,16 @@ def step8():
     c1, c2 = st.columns(2)
     with c1:
         if st.button("<- Back"):
-            st.session_state.step = 7
+            st.session_state.step = 8
             st.rerun()
     with c2:
         if st.button("Select for Level 3 ->", type="primary"):
-            st.session_state.step = 9
+            st.session_state.step = 10
             st.rerun()
 
 
 def step9():
-    st.header("Step 9 - Select categories for Level 3")
+    st.header("Step 10 - Select categories for Level 3")
 
     cats = ordered_sel_cats()
     cols = st.columns(len(cats))
@@ -3793,19 +4024,19 @@ def step9():
     c1, c2 = st.columns(2)
     with c1:
         if st.button("<- Back"):
-            st.session_state.step = 8
+            st.session_state.step = 9
             st.rerun()
     with c2:
         if st.button("Level 3 ->", type="primary"):
             if not st.session_state.l3_cats:
                 st.error("Select at least one category.")
             else:
-                st.session_state.step = 10
+                st.session_state.step = 11
                 st.rerun()
 
 
 def step10():
-    st.header("Step 10 - Category weighting methods")
+    st.header("Step 11 - Category weighting methods")
 
     st.session_state.sel_weight_methods.discard("equal")
     options = {"entropy": "Entropy weights", "critic": "CRITIC weights", "cilos": "CILOS weights"}
@@ -3841,7 +4072,7 @@ def step10():
                 "P_j(p) = ((1/m) · Σ_r w_rj^p)^(1/p), normalised so the weights sum to 1. "
                 "No single consolidation is proven best, so the standard cases "
                 "p = −∞ (min), −1 (harmonic), 0 (geometric), 1 (arithmetic) and +∞ (max) are all "
-                "tabulated and compared in Step 12."
+                "tabulated and compared in Step 13."
             )
             case_list = gpm_case_weights(sets)
             case_labels = [lab for lab, _ in case_list]
@@ -3856,9 +4087,9 @@ def step10():
             st.dataframe(pd.DataFrame(rows, columns=["Category"] + labels + case_labels),
                          width="stretch", hide_index=True)
             choice = st.selectbox(
-                "Consolidation carried forward to Step 12 and the verification checks",
+                "Consolidation carried forward to Step 13 and the verification checks",
                 case_labels, index=idx0, key="gpm_forward_select",
-                help="Step 12 compares all five cases. The case chosen here supplies the "
+                help="Step 13 compares all five cases. The case chosen here supplies the "
                      "single weight vector used by the main results table and the verification checks.")
             sel_i = case_labels.index(choice)
             final_w = case_list[sel_i][1]
@@ -3880,19 +4111,19 @@ def step10():
     c1, c2 = st.columns(2)
     with c1:
         if st.button("<- Back"):
-            st.session_state.step = 9
+            st.session_state.step = 10
             st.rerun()
     with c2:
         if st.button("Select MCDM ->", type="primary"):
             if not st.session_state.sel_weight_methods:
                 st.error("Select at least one weighting method.")
             else:
-                st.session_state.step = 11
+                st.session_state.step = 12
                 st.rerun()
 
 
 def step11():
-    st.header("Step 11 - Select MCDM methods")
+    st.header("Step 12 - Select MCDM methods")
 
 
     MCDM_FAMILIES = {
@@ -3961,20 +4192,20 @@ def step11():
     c1, c2 = st.columns(2)
     with c1:
         if st.button("<- Back"):
-            st.session_state.step = 10
+            st.session_state.step = 11
             st.rerun()
     with c2:
         if st.button("Calculate results ->", type="primary"):
             if n_selected == 0:
                 st.error("Select at least one MCDM method.")
             else:
-                st.session_state.step = 12
+                st.session_state.step = 13
                 st.rerun()
 
 
 
 def step12():
-    st.header("Step 12 - Results")
+    st.header("Step 13 - Results")
     _invalidate_derived_results()
 
     names = st.session_state.proc_names
@@ -4013,7 +4244,7 @@ def step12():
     st.dataframe(pd.DataFrame(rows, columns=cols), width="stretch", hide_index=True)
 
     if not multi:
-        st.info("The PSI dot plot needs at least two MCDM methods. Select more in Step 11.")
+        st.info("The PSI dot plot needs at least two MCDM methods. Select more in Step 12.")
     if multi:
         st.divider()
         st.subheader("PSI dot plot across power-mean consolidations")
@@ -4048,7 +4279,7 @@ def step12():
         gsets = selected_weight_sets(mat_cat, st.session_state.sel_weight_methods)
         if len(gsets) < 2:
             gsets = selected_weight_sets(mat_cat, {"entropy", "critic", "cilos"})
-            st.info("Fewer than two weighting methods are selected in Step 10, so this comparison "
+            st.info("Fewer than two weighting methods are selected in Step 11, so this comparison "
                     "uses Entropy, CRITIC and CILOS together.")
         if len(gsets) >= 2:
             case_list = gpm_case_weights(gsets)
@@ -4096,7 +4327,7 @@ def step12():
                 font=dict(family="Times New Roman, Tinos, serif", size=13),
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5))
             st.plotly_chart(fig, width="stretch")
-            st.caption("Bold row = consolidation carried forward from Step 10 (used in the table above).")
+            st.caption("Bold row = consolidation carried forward from Step 11 (used in the table above).")
 
             hdrs = [h for h, _ in case_list]
             rank_df = pd.DataFrame(
@@ -4288,26 +4519,26 @@ def step12():
     c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
         if st.button("<- Back"):
-            st.session_state.step = 11
+            st.session_state.step = 12
             st.rerun()
     with c2:
         if st.button("Verification (optional) ->"):
-            st.session_state.step = 13
+            st.session_state.step = 14
             st.rerun()
     with c3:
         if st.button("Analytics ->"):
-            st.session_state.step = 14
+            st.session_state.step = 15
             st.rerun()
     with c4:
         if st.button("Decision support ->", type="primary"):
-            st.session_state.step = 15
+            st.session_state.step = 16
             st.rerun()
     with c5:
         _reset_with_confirmation("step12")
 
 
 # ============================================================================
-# STEP 13 - VERIFICATION (optional)
+# STEP 14 - VERIFICATION (optional)
 # ============================================================================
 
 @with_gpm_picker("rr")
@@ -5257,7 +5488,7 @@ def compute_power_spectrum(mat, methods, psi_p=0.5, p_grid=None):
     mean with exponent p, for p across the whole spectrum (-inf ... +inf).
 
     Returns dict with p_grid, labels, weights (n_p x k), ranks (n_alt x n_p)
-    and p_fwd, the exponent of the consolidation carried forward from Step 10.
+    and p_fwd, the exponent of the consolidation carried forward from Step 11.
     """
     p_grid = list(POWER_P_GRID if p_grid is None else p_grid)
     sets = selected_weight_sets(mat, st.session_state.get("sel_weight_methods", set()))
@@ -5610,7 +5841,7 @@ def _overall_dashboard_status(checks):
 
 
 def _dashboard_iter_settings():
-    """Iteration counts used by the Step 13 sensitivity dashboard."""
+    """Iteration counts used by the Step 14 sensitivity dashboard."""
     return {
         "v": 5,
         "gpm_p": _dash_gpm_p(),
@@ -5686,20 +5917,20 @@ def _compute_sensitivity_dashboard(force=False):
 
 
 def validation_intro():
-    st.header("Step 13 - Verification (optional)")
+    st.header("Step 14 - Verification (optional)")
 
     method_ranks = st.session_state.get("last_method_ranks")
     if not method_ranks:
-        st.warning("Complete Step 12 first to generate rankings before running verification.")
+        st.warning("Complete Step 13 first to generate rankings before running verification.")
         st.divider()
         c1, c2, c3 = st.columns(3)
         with c1:
             if st.button("<- Back to results"):
-                st.session_state.step = 12
+                st.session_state.step = 13
                 st.rerun()
         with c2:
             if st.button("Decision support ->", type="primary"):
-                st.session_state.step = 15
+                st.session_state.step = 16
                 st.rerun()
         with c3:
             _reset_with_confirmation("val_empty")
@@ -5711,7 +5942,7 @@ def validation_intro():
     with c_info:
         st.caption(
             "All eight verification checks run automatically and focus on the "
-            "recommended winner from Step 12."
+            "recommended winner from Step 13."
         )
 
     for k, v in st.session_state.pop("_dash_pending", {}).items():
@@ -5802,11 +6033,11 @@ def validation_intro():
     c1, c2, c3 = st.columns(3)
     with c1:
         if st.button("<- Back to results"):
-            st.session_state.step = 12
+            st.session_state.step = 13
             st.rerun()
     with c2:
         if st.button("Decision support ->", type="primary"):
-            st.session_state.step = 15
+            st.session_state.step = 16
             st.rerun()
     with c3:
         _reset_with_confirmation("val_footer")
@@ -5961,7 +6192,7 @@ def validation_power_spectrum():
         "GPM combines the selected weighting methods (Entropy, CRITIC, CILOS) with a power mean of exponent p. Here p is swept "
         "from -inf (minimum) through -1 (harmonic), 0 (geometric) and +1 (arithmetic) to +inf "
         "(maximum), and the full MCDM + PSI ranking is recomputed at every p. "
-        "The dashed line marks the consolidation carried forward from Step 10."
+        "The dashed line marks the consolidation carried forward from Step 11."
     )
     names = st.session_state.proc_names
     l3_cats = ordered_l3_cats()
@@ -6109,7 +6340,7 @@ def validation_bc_sensitivity():
             row.append(int(base_psi_rank[pi]))
         base_rows.append(row)
 
-    st.markdown("**Baseline results (Step 12, unperturbed)**")
+    st.markdown("**Baseline results (Step 13, unperturbed)**")
     st.dataframe(pd.DataFrame(base_rows, columns=cols), width="stretch", hide_index=True)
 
     rng_bc = np.random.default_rng(42)
@@ -6323,7 +6554,7 @@ def validation_monte_carlo():
 
 
 # ============================================================================
-# STEP 14 - AUXILIARY ASSESSMENT (optional)
+# STEP 15 - AUXILIARY ASSESSMENT (optional)
 # ============================================================================
 
 
@@ -7134,7 +7365,7 @@ def analytics_stakeholder_preference():
 
 
 def auxiliary_intro():
-    st.header("Step 14 - Analytics (optional)")
+    st.header("Step 15 - Analytics (optional)")
 
     choice = st.radio(
         "Select tool",
@@ -7162,15 +7393,15 @@ def auxiliary_intro():
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         if st.button("<- Back to verification"):
-            st.session_state.step = 13
+            st.session_state.step = 14
             st.rerun()
     with c2:
         if st.button("<- Back to results"):
-            st.session_state.step = 12
+            st.session_state.step = 13
             st.rerun()
     with c3:
         if st.button("Decision support ->", type="primary"):
-            st.session_state.step = 15
+            st.session_state.step = 16
             st.rerun()
     with c4:
         _reset_with_confirmation("step14")
@@ -7178,16 +7409,16 @@ def auxiliary_intro():
 
 
 def step15():
-    st.header("Step 15 - Decision support")
+    st.header("Step 16 - Decision support")
 
     method_ranks = st.session_state.get("last_method_ranks")
     if not method_ranks:
-        st.warning("Complete Step 12 first to generate rankings and decision support.")
+        st.warning("Complete Step 13 first to generate rankings and decision support.")
         st.divider()
         c1, c2 = st.columns(2)
         with c1:
             if st.button("<- Back to results", key="ds_back_results_empty"):
-                st.session_state.step = 12
+                st.session_state.step = 13
                 st.rerun()
         with c2:
             _reset_with_confirmation("ds_empty")
@@ -7207,8 +7438,8 @@ def step15():
         st.dataframe(pd.DataFrame(strengths), width="stretch", hide_index=True)
     else:
         st.info(
-            "No clear strength signals yet. Run Step 13 verification, select multiple "
-            "MCDM methods in Step 11, or review category-combination sensitivity in Step 12."
+            "No clear strength signals yet. Run Step 14 verification, select multiple "
+            "MCDM methods in Step 12, or review category-combination sensitivity in Step 13."
         )
 
     st.subheader("Weaknesses — where the winner fails")
@@ -7217,7 +7448,7 @@ def step15():
     else:
         st.info(
             "No material weaknesses detected. This may indicate a robust winner — "
-            "confirm with Step 13 verification before finalising your recommendation."
+            "confirm with Step 14 verification before finalising your recommendation."
         )
 
     st.subheader("Category score profile")
@@ -7235,15 +7466,15 @@ def step15():
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         if st.button("<- Back to results", key="ds_back_results"):
-            st.session_state.step = 12
+            st.session_state.step = 13
             st.rerun()
     with c2:
         if st.button("<- Back to verification", key="ds_back_verification"):
-            st.session_state.step = 13
+            st.session_state.step = 14
             st.rerun()
     with c3:
         if st.button("<- Back to analytics", key="ds_back_analytics"):
-            st.session_state.step = 14
+            st.session_state.step = 15
             st.rerun()
     with c4:
         _reset_with_confirmation("ds_reset")
@@ -7252,9 +7483,12 @@ def step15():
 STEPS = {
     -2: method_descriptions_page,
     -1: how_to_use_page,
-    0: landing_page, 1: step1, 2: step2, 3: step3, 4: step4, 5: step5, 6: step6,
-    7: step7, 8: step8, 9: step9, 10: step10, 11: step11, 12: step12,
-    13: validation_intro, 14: auxiliary_intro, 15: step15,
+    0: landing_page, 1: step1, 2: step2, 3: step3, 4: step4, 5: step5,
+    6: step_dqa,
+    # A Data quality step was inserted as Step 6, so the functions below are
+    # shown one step later than their names (step6 is Step 7, and so on).
+    7: step6, 8: step7, 9: step8, 10: step9, 11: step10, 12: step11, 13: step12,
+    14: validation_intro, 15: auxiliary_intro, 16: step15,
 }
 
 STEPS[st.session_state.step]()
