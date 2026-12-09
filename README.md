@@ -91,6 +91,13 @@ SUPABASE_KEY = "YOUR_ANON_PUBLIC_KEY"
 - Select units per predefined indicator (preset dropdown or custom text)
 - Enter indicator values per process
 
+**Data quality assessment (Step 6)**
+- Score every indicator from 1 (highest quality) to 5 (lowest) on the five pedigree-matrix
+  criteria: Reliability, Completeness, Temporal, Geographical and Further technological
+  correlation; the average is calculated per indicator
+- A colour-coded matrix updates as scores are entered; all scores are required before
+  continuing. The scores document data quality and do not change weights or rankings
+
 **Correlation check (new)**
 - Spearman's rank correlation is computed between every pair of indicators within
   each category and displayed as a matrix
