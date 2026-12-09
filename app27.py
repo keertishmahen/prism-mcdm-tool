@@ -954,6 +954,38 @@ def short_name(full):
     return _IND_SHORT.get(full.lower().strip(), full[:10])
 
 
+# Abbreviations used in the MEREC weights figure (Step 8)
+_IND_ABBR = {
+    "cumulative energy demand":  "CED",
+    "co2 emissions":             "CO₂",
+    "co₂ emissions":             "CO₂",
+    "water consumption":         "WC",
+    "material cost":             "MatC",
+    "machine cost":              "MacC",
+    "labour cost":               "LC",
+    "consumables cost":          "CC",
+    "recordable injury rate":    "RIR",
+    "job satisfaction":          "JS",
+    "tensile strength":          "UTS",
+    "yield strength":            "YS",
+    "% elongation":              "EL",
+    "elongation":                "EL",
+    "total production time":     "TPT",
+    "material utilisation rate": "MUR",
+    "material utilization rate": "MUR",
+}
+
+
+def ind_abbr(full):
+    """Indicator abbreviation: known ones from _IND_ABBR, otherwise word initials."""
+    key = full.lower().strip()
+    if key in _IND_ABBR:
+        return _IND_ABBR[key]
+    words = [w for w in "".join(ch if ch.isalnum() else " " for ch in full).split() if w]
+    initials = "".join(w[0].upper() for w in words)
+    return (initials or full[:4])[:5]
+
+
 def proc_short_labels(names):
     """Generate short labels for alternatives to avoid x-axis overlap."""
     shorts = []
@@ -3877,28 +3909,83 @@ def compute_level2():
 # intermediate normalisation columns are no longer displayed.
 # ============================================================================
 
+def merec_weights_figure(cat_keys):
+    """100% horizontal stacked bars of the within-category MEREC weights, one bar per
+    category; each segment labelled with the indicator abbreviation and weight (%)."""
+    ramp = ["#1F4E79", "#4A7FB5", "#8DB8DA", "#CFE2F0"]
+
+    def _shades(n):
+        if n <= len(ramp):
+            return ramp[:n]
+        cmap = mcolors.LinearSegmentedColormap.from_list("merec_blues", ramp)
+        return [mcolors.to_hex(cmap(k / (n - 1))) for k in range(n)]
+
+    def _text_on(hex_c):
+        r, g, b = mcolors.to_rgb(hex_c)
+        return "white" if 0.299 * r + 0.587 * g + 0.114 * b < 0.6 else "#1A202C"
+
+    apply_mpl_style()
+    n_cat = len(cat_keys)
+    fig, ax = plt.subplots(figsize=(11, 0.9 * n_cat + 0.8))
+    bar_h = 0.55
+    for row, ckey in enumerate(cat_keys):
+        y = n_cat - 1 - row
+        ind_names, _, _ = get_full_indicators(ckey)
+        pct = np.asarray(st.session_state.merec_w[ckey], dtype=float) * 100.0
+        colours = _shades(len(ind_names))
+        left = 0.0
+        for j, ind in enumerate(ind_names):
+            wdt = float(pct[j])
+            ax.barh(y, wdt, left=left, height=bar_h, color=colours[j],
+                    edgecolor="white", linewidth=1.0)
+            cx, tc = left + wdt / 2, _text_on(colours[j])
+            ab = ind_abbr(ind)
+            if wdt >= 8:
+                ax.text(cx, y + 0.08, ab, ha="center", va="center", fontsize=11, color=tc)
+                ax.text(cx, y - 0.13, f"{wdt:.2f}%", ha="center", va="center",
+                        fontsize=8.5, color=tc)
+            elif wdt >= 3:
+                ax.text(cx, y, ab, ha="center", va="center", fontsize=8, color=tc)
+            left += wdt
+        ax.text(0, y + bar_h / 2 + 0.06, CATS[ckey]["label"], ha="left", va="bottom",
+                fontsize=13, fontweight="bold", color="#1A202C")
+
+    ax.set_xlim(0, 100)
+    ax.set_ylim(-0.5, n_cat - 0.5 + 0.35)
+    ax.set_xticks(range(0, 101, 20))
+    ax.set_xticklabels([f"{t}%" for t in range(0, 101, 20)], fontsize=12, color="#1A202C")
+    ax.set_xlabel("Intra-category weight", fontsize=14, fontweight="bold", color="#1A202C")
+    ax.set_yticks([])
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color("#1A202C")
+    ax.tick_params(axis="x", colors="#1A202C")
+    fig.tight_layout()
+    return fig
+
+
 def step7():
     st.header("Step 8 - MEREC weights")
 
     st.caption("Category scores use linear sum-based (N2) normalisation as the baseline. "
                "Its sensitivity to other normalisation methods is tested in Step 14, check 5.")
 
-    for ckey in ordered_sel_cats():
-        cat = CATS[ckey]
-        ind_names, ind_units, _ = get_full_indicators(ckey)
+    cat_keys = ordered_sel_cats()
+    mpl_show(merec_weights_figure(cat_keys), alt="Within-category MEREC weights")
+
+    abbr_seen, table_rows = {}, []
+    for ckey in cat_keys:
+        ind_names, _, _ = get_full_indicators(ckey)
         w = st.session_state.merec_w[ckey]
-
-        st.markdown(
-            f"<span style='background:{cat['bg']};color:{cat['color']};"
-            f"padding:2px 10px;border-radius:12px;font-size:13px;font-weight:600;"
-            f"font-family:Times New Roman,Tinos,Times,serif;'>"
-            f"{cat['label']}</span>", unsafe_allow_html=True,
-        )
-
-        rows = [[ind, round(w[j], 4)] for j, ind in enumerate(ind_names)]
-        st.dataframe(pd.DataFrame(rows, columns=["Indicator", "MEREC weight"]),
+        for j, ind in enumerate(ind_names):
+            ab = ind_abbr(ind)
+            abbr_seen.setdefault(ab, ind)
+            table_rows.append([CATS[ckey]["label"], ind, ab, round(float(w[j]), 4)])
+    st.caption("; ".join(f"{ab} = {ind}" for ab, ind in abbr_seen.items()))
+    with st.expander("MEREC weights table", expanded=False):
+        st.dataframe(pd.DataFrame(table_rows, columns=["Category", "Indicator", "Abbreviation",
+                                                       "MEREC weight"]),
                      width="stretch", hide_index=True)
-        st.write("")
 
     st.divider()
     c1, c2 = st.columns(2)
