@@ -1206,13 +1206,17 @@ def cilos_weights(mat):
     return q / tot if tot > 1e-12 else np.full(k, 1.0 / k)
 
 
-def power_mean_weights(weight_sets, p):
+GPMC_FLOOR = 1e-9   # numerical lower bound for zero-valued weights inside the power mean
+
+
+def power_mean_weights(weight_sets, p, floor=GPMC_FLOOR):
     """
     Generalised power mean per category:
         P_j(p) = ( (1/m) * sum_r w_rj^p )^(1/p);  geometric mean when p = 0.
     Computed in log-space for numerical stability; p <= -1e6 -> min, p >= 1e6 -> max.
+    Zero-valued weights are raised to `floor` (needed for p <= 0).
     """
-    W = np.maximum(np.asarray(weight_sets, dtype=float), 1e-9)
+    W = np.maximum(np.asarray(weight_sets, dtype=float), floor)
     m = W.shape[0]
     if p <= -1e6:
         return W.min(axis=0)
@@ -1251,8 +1255,148 @@ def gpm_consolidate(weight_sets, p):
 
 
 def gpm_case_weights(weight_sets):
-    """GPM at the standard cases p = -inf, -1, 0, 1, +inf: list of (label, weights)."""
-    return [(label, gpm_consolidate(weight_sets, p)) for p, label in GPM_CASES]
+    """GPM at the reference configuration p* (when available) and the standard cases
+    p = -inf, -1, 0, 1, +inf: list of (label, weights)."""
+    return [(label, gpm_consolidate(weight_sets, p)) for p, label in gpm_cases_for(weight_sets)]
+
+
+# ── GPMC configuration selection: reference p* by minimum mean Hellinger distance ──
+REF_LABEL = "p* (Reference — min. mean Hellinger)"
+GPMC_SEARCH_LEVELS = [(10.0, 0.1), (50.0, 0.05), (100.0, 0.01)]   # (half-width L, grid step)
+GPMC_FLOOR_CHECKS = [1e-6, 1e-12]
+
+
+def _unit_vectors(weight_sets):
+    """Original weight vectors (zeros kept), clipped at 0 and normalised to sum to 1."""
+    W = np.clip(np.asarray(weight_sets, dtype=float), 0.0, None)
+    s = W.sum(axis=1, keepdims=True)
+    s[s <= 0] = 1.0
+    return W / s
+
+
+def gpmc_D_curve(weight_sets, p_values, floor=GPMC_FLOOR):
+    """
+    Mean Hellinger distance D(p) (Eq. 5.52) between the normalised GPMC vector W(p) and
+    each individual weight vector w_k, for every p in p_values (vectorised).
+        H_k(p) = sqrt( 0.5 * sum_c ( sqrt(W_c(p)) - sqrt(w_kc) )^2 )      (Eq. 5.50)
+    p <= -1e6 / >= 1e6 are the min / max limits. Returns (D[P], H[P, K]).
+    """
+    ref = _unit_vectors(weight_sets)                          # K x C, zeros retained
+    logW = np.log(np.maximum(np.asarray(weight_sets, dtype=float), floor))
+    K = logW.shape[0]
+    p = np.atleast_1d(np.asarray(p_values, dtype=float))
+    P = np.empty((len(p), logW.shape[1]))
+    lo, hi = p <= -1e6, p >= 1e6
+    zero = (np.abs(p) < 1e-9) & ~lo & ~hi
+    gen = ~(lo | hi | zero)
+    if lo.any():   P[lo] = logW.min(axis=0)
+    if hi.any():   P[hi] = logW.max(axis=0)
+    if zero.any(): P[zero] = logW.mean(axis=0)
+    if gen.any():
+        pg = p[gen][:, None, None]
+        P[gen] = (logsumexp(pg * logW[None], axis=1) - np.log(K)) / pg[:, :, 0]
+    P = np.exp(P - P.max(axis=1, keepdims=True))              # rescale before normalising
+    Wp = P / P.sum(axis=1, keepdims=True)                     # P x C
+    H = np.sqrt(0.5 * ((np.sqrt(Wp)[:, None, :] - np.sqrt(ref)[None]) ** 2).sum(axis=2))
+    return H.mean(axis=1), H
+
+
+def _gpmc_search(weight_sets, floor, levels=GPMC_SEARCH_LEVELS):
+    """Grid search + bounded Brent refinement over progressively wider / finer grids."""
+    from scipy.optimize import minimize_scalar
+    f = lambda q: float(gpmc_D_curve(weight_sets, [q], floor)[0][0])
+    rows = []
+    for L, step in levels:
+        grid = np.round(np.arange(-L, L + step / 2, step), 10)
+        D, _ = gpmc_D_curve(weight_sets, grid, floor)
+        i = int(np.argmin(D))
+        a, b = grid[max(i - 1, 0)], grid[min(i + 1, len(grid) - 1)]
+        p_best, d_best = float(grid[i]), float(D[i])
+        if b > a:
+            res = minimize_scalar(f, bounds=(a, b), method="bounded", options={"xatol": 1e-6})
+            if res.success and res.fun < d_best:
+                p_best, d_best = float(res.x), float(res.fun)
+        rows.append({"interval": f"[−{L:g}, {L:g}]", "step": step, "floor": floor,
+                     "p": p_best, "D": d_best, "boundary": abs(abs(p_best) - L) < step})
+    return rows
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def _select_gpmc_p_cached(key):
+    weight_sets = np.array(key, dtype=float)
+    d_lim, _ = gpmc_D_curve(weight_sets, [-1e6, 1e6])
+    levels = _gpmc_search(weight_sets, GPMC_FLOOR)
+    fin = levels[-1]
+    cands = [(fin["p"], fin["D"]), (-1e6, float(d_lim[0])), (1e6, float(d_lim[1]))]
+    d_min = min(d for _, d in cands)
+    # lowest mean Hellinger distance; ties (within 1e-12) go to the finite value
+    p_star, D_star = next((p, d) for p, d in cands if d <= d_min + 1e-12)
+    curve_p = np.unique(np.concatenate([
+        np.round(np.arange(-10, 10.0001, 0.02), 6), [-100, -50, -30, -20, -15, 15, 20, 30, 50, 100]]))
+    curve_D, _ = gpmc_D_curve(weight_sets, curve_p)
+    degenerate = float(np.ptp(curve_D)) < 1e-12 and abs(float(np.ptp(d_lim))) < 1e-12
+    if degenerate:
+        p_star, D_star = 1.0, float(gpmc_D_curve(weight_sets, [1.0])[0][0])
+    floor_rows = []
+    for fl in GPMC_FLOOR_CHECKS:
+        r = _gpmc_search(weight_sets, fl, levels=GPMC_SEARCH_LEVELS[-1:])[0]
+        dl, _ = gpmc_D_curve(weight_sets, [-1e6, 1e6], fl)
+        c = [(r["p"], r["D"]), (-1e6, float(dl[0])), (1e6, float(dl[1]))]
+        dm = min(d for _, d in c)
+        r["p"], r["D"] = next((p, d) for p, d in c if d <= dm + 1e-12)
+        floor_rows.append(r)
+    case_p = [p for p, _ in GPM_CASES]
+    case_D, case_H = gpmc_D_curve(weight_sets, case_p)
+    _, H_star = gpmc_D_curve(weight_sets, [p_star])
+    return {
+        "p_star": float(p_star), "D_star": float(D_star), "H_star": H_star[0].tolist(),
+        "W_star": gpm_consolidate(weight_sets, p_star).tolist(),
+        "D_minus_inf": float(d_lim[0]), "D_plus_inf": float(d_lim[1]),
+        "levels": levels, "floor_rows": floor_rows, "degenerate": degenerate,
+        "curve_p": curve_p.tolist(), "curve_D": curve_D.tolist(),
+        "case_D": case_D.tolist(), "case_H": case_H.tolist(),
+    }
+
+
+def select_gpmc_p(weight_sets):
+    """Reference GPMC configuration p* = argmin_p D(p) (Eq. 5.53) and W* (Eq. 5.55).
+    Returns None when fewer than two weight vectors are given."""
+    if weight_sets is None or len(weight_sets) < 2:
+        return None
+    key = tuple(tuple(round(float(v), 12) for v in w) for w in weight_sets)
+    return _select_gpmc_p_cached(key)
+
+
+def gpm_cases_for(weight_sets):
+    """(p, label) consolidation options: the reference p* first (when >= 2 weight vectors),
+    then the five conventional configurations."""
+    ref = select_gpmc_p(weight_sets)
+    return ([(ref["p_star"], REF_LABEL)] if ref else []) + list(GPM_CASES)
+
+
+def fmt_p(p):
+    """Readable power parameter: ±∞ for the limits, otherwise 3 decimals."""
+    if p <= -1e6:
+        return "−∞"
+    if p >= 1e6:
+        return "+∞"
+    return f"{p:.3f}".replace("-", "−")
+
+
+def current_weight_sets():
+    """Weight vectors for the selected weighting methods at the Level 3 category scores."""
+    ss = st.session_state
+    cats = ordered_l3_cats()
+    if not cats or "cat_scores" not in ss:
+        return []
+    mat = np.array([ss.cat_scores[c] for c in cats])
+    return selected_weight_sets(mat, ss.get("sel_weight_methods", set()))
+
+
+def default_gpm_label(options):
+    """Default consolidation label: the reference p* when offered, else p = 1."""
+    labels = [lab for _, lab in options]
+    return REF_LABEL if REF_LABEL in labels else GPM_DEFAULT_LABEL
 
 
 def _harmonic_mean_weights(weight_sets):
@@ -1622,14 +1766,15 @@ def gpm_picker(key, title="Power mean for weight consolidation"):
     fwd_p = float(st.session_state.get("gpm_forward_p", 1.0))
     if len(st.session_state.get("sel_weight_methods", ())) < 2:
         return fwd_p
-    labels = [lab for _, lab in GPM_CASES]
+    options = gpm_cases_for(current_weight_sets())
+    labels = [lab for _, lab in options]
     fwd_label = st.session_state.get("gpm_forward_label")
-    idx = labels.index(fwd_label) if fwd_label in labels else labels.index(GPM_DEFAULT_LABEL)
+    idx = labels.index(fwd_label) if fwd_label in labels else labels.index(default_gpm_label(options))
     choice = st.selectbox(
         title, labels, index=idx, key=f"gpm_pick_{key}",
         help="Entropy, CRITIC and CILOS weights are consolidated with this power mean "
              "inside this analysis. The default is the case carried forward from Step 11.")
-    return {lab: pp for pp, lab in GPM_CASES}[choice]
+    return dict((lab, pp) for pp, lab in options)[choice]
 
 
 def with_gpm_picker(key):
@@ -1650,7 +1795,8 @@ def with_gpm_picker(key):
 
 def _dash_gpm_p():
     lab = st.session_state.get("gpm_pick_dash")
-    return {l: pp for pp, l in GPM_CASES}.get(lab, float(st.session_state.get("gpm_forward_p", 1.0)))
+    options = gpm_cases_for(current_weight_sets())
+    return dict((l, pp) for pp, l in options).get(lab, float(st.session_state.get("gpm_forward_p", 1.0)))
 
 
 def run_mcdm_suite(weighted_mat, weights, methods):
@@ -2364,7 +2510,7 @@ METHOD_DESCRIPTIONS = [
     {
         "Method": "GPM",
         "Stage": "Inter-category weighting",
-        "Plain-language description": "Generalised Power Mean Consolidation — consolidates the selected objective weights (Entropy, CRITIC, CILOS) with a power mean. Because no single consolidation is proven best, five cases are reported (p = −∞ min, −1 harmonic, 0 geometric, 1 arithmetic, +∞ max). One case is carried forward to the later steps.",
+        "Plain-language description": "Generalised Power Mean Consolidation — consolidates the selected objective weights (Entropy, CRITIC, CILOS) with a power mean. The reference configuration p* is selected as the power parameter whose consolidated weights have the smallest mean Hellinger distance to the individual weight vectors; it is carried forward by default. The five conventional cases (p = −∞ min, −1 harmonic, 0 geometric, 1 arithmetic, +∞ max) are reported alongside for comparison and can be chosen instead in Step 11.",
         "Role in PRISM": "Inter-category weighting and consolidation before MCDM aggregation.",
     },
     {
@@ -2785,7 +2931,33 @@ def build_excel_report():
             _r0 = 4 + len(l3_cats) + 1
             ws5.cell(_r0, 1, "Consolidation").font = BODY_FONT
             ws5.cell(_r0, 2, _lab).font = BODY_FONT
+            _ref5 = select_gpmc_p(current_weight_sets())
+            if _ref5:
+                ws5.cell(_r0 + 1, 1, "Power parameter p used").font = BODY_FONT
+                ws5.cell(_r0 + 1, 2, fmt_p(float(ss.get("gpm_forward_p", 1.0)))).font = BODY_FONT
+                ws5.cell(_r0 + 2, 1, "Reference p* (min. mean Hellinger)").font = BODY_FONT
+                ws5.cell(_r0 + 2, 2, fmt_p(_ref5["p_star"])).font = BODY_FONT
+                ws5.cell(_r0 + 3, 1, "D(p*)").font = BODY_FONT
+                ws5.cell(_r0 + 3, 2, round(_ref5["D_star"], 6)).font = BODY_FONT
         auto_width(ws5)
+
+    # ── Sheet: GPMC configuration selection ──────────────────────────────────
+    _gsets = current_weight_sets()
+    _gref = select_gpmc_p(_gsets)
+    if _gref:
+        ws_g = wb.create_sheet("13. GPMC Selection")
+        add_title(ws_g, "GPMC configuration selection — reference p* by minimum mean Hellinger distance")
+        _cmp, _wdf, _stab = gpmc_selection_tables(
+            _gref, gpmc_method_names(ss.sel_weight_methods), _gsets, l3_cats)
+        row_g = 3
+        for _title, _df in (("Mean Hellinger distance of each configuration", _cmp),
+                            ("Reference consolidated category weights W*", _wdf),
+                            ("Numerical stability of p*", _stab)):
+            ws_g.cell(row_g, 1, _title).font = Font(
+                name="Times New Roman", bold=True, size=11, color="0D2B5E")
+            row_g = _write_df_to_sheet(ws_g, _df, row_g + 1, HDR_FONT, HDR_FILL, HDR_ALIGN,
+                                       BODY_FONT, BODY_ALIGN, BORDER) + 2
+        auto_width(ws_g)
 
     # ── Sheet 6: MCDM Results ─────────────────────────────────────────────────
     methods = list(ss.sel_mcdm_methods) or ALL_MCDM_KEYS
@@ -4176,16 +4348,22 @@ def step10():
 
         st.subheader("Generalised Power Mean Consolidation")
         if len(sets) > 1:
+            ref = select_gpmc_p(sets)
             st.caption(
                 "P_j(p) = ((1/m) · Σ_r w_rj^p)^(1/p), normalised so the weights sum to 1. "
-                "No single consolidation is proven best, so the standard cases "
-                "p = −∞ (min), −1 (harmonic), 0 (geometric), 1 (arithmetic) and +∞ (max) are all "
-                "tabulated and compared in Step 13."
+                "The reference configuration p* is the power parameter whose consolidated weights "
+                "have the smallest mean Hellinger distance to the individual weight vectors "
+                f"(here p* = {fmt_p(ref['p_star'])}, D(p*) = {ref['D_star']:.4f}). "
+                "The conventional cases p = −∞ (min), −1 (harmonic), 0 (geometric), 1 (arithmetic) "
+                "and +∞ (max) are also tabulated and compared in Step 13, where the selection is "
+                "shown in detail."
             )
+            case_options = gpm_cases_for(sets)
             case_list = gpm_case_weights(sets)
             case_labels = [lab for lab, _ in case_list]
             prev = st.session_state.get("gpm_forward_label")
-            idx0 = case_labels.index(prev) if prev in case_labels else case_labels.index(GPM_DEFAULT_LABEL)
+            idx0 = (case_labels.index(prev) if prev in case_labels
+                    else case_labels.index(default_gpm_label(case_options)))
             rows = []
             for i, ckey in enumerate(l3_cats):
                 row = [CATS[ckey]["label"]]
@@ -4197,12 +4375,13 @@ def step10():
             choice = st.selectbox(
                 "Consolidation carried forward to Step 13 and the verification checks",
                 case_labels, index=idx0, key="gpm_forward_select",
-                help="Step 13 compares all five cases. The case chosen here supplies the "
-                     "single weight vector used by the main results table and the verification checks.")
+                help="The default is the reference configuration p*. Step 13 compares it with the "
+                     "five conventional cases. The case chosen here supplies the single weight "
+                     "vector used by the main results table, the PSI ranking and the verification checks.")
             sel_i = case_labels.index(choice)
             final_w = case_list[sel_i][1]
             st.session_state.gpm_forward_label = choice
-            st.session_state.gpm_forward_p = GPM_CASES[sel_i][0]
+            st.session_state.gpm_forward_p = float(case_options[sel_i][0])
         else:
             final_w = sets[0]
             st.session_state.gpm_forward_label = "Single method"
@@ -4312,6 +4491,149 @@ def step11():
 
 
 
+def _gpmc_D_figure(ref, labels):
+    """D(p) over the whole p-axis (arctan scale) with the conventional cases and p*."""
+    cp = np.asarray(ref["curve_p"], dtype=float)
+    cD = np.asarray(ref["curve_D"], dtype=float)
+    xs = [-1.0] + [_p_to_x(p) for p in cp] + [1.0]
+    ys = [ref["D_minus_inf"]] + cD.tolist() + [ref["D_plus_inf"]]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=xs, y=ys, mode="lines", line=dict(color="#0D2B5E", width=2), name="D(p)",
+        customdata=[fmt_p(-1e6)] + [f"{p:g}" for p in cp] + [fmt_p(1e6)],
+        hovertemplate="p = %{customdata}<br>D(p) = %{y:.4f}<extra></extra>"))
+    case_x = [_p_to_x(p) for p, _ in GPM_CASES]
+    fig.add_trace(go.Scatter(
+        x=case_x, y=ref["case_D"], mode="markers", name="Conventional configurations",
+        marker=dict(size=10, color="#8DB8DA", line=dict(color="#1F4E79", width=1.5)),
+        text=[lab for _, lab in GPM_CASES],
+        hovertemplate="%{text}<br>D(p) = %{y:.4f}<extra></extra>"))
+    fig.add_trace(go.Scatter(
+        x=[_p_to_x(ref["p_star"])], y=[ref["D_star"]], mode="markers", name="Reference p*",
+        marker=dict(size=18, symbol="star", color="#E85C1A", line=dict(color="white", width=1)),
+        hovertemplate=f"p* = {fmt_p(ref['p_star'])}<br>D(p*) = %{{y:.4f}}<extra></extra>"))
+    ticks = [-1e6, -5, -2, -1, 0, 1, 2, 5, 1e6]
+    fig.update_xaxes(tickvals=[_p_to_x(t) for t in ticks],
+                     ticktext=["−∞", "−5", "−2", "−1", "0", "1", "2", "5", "+∞"],
+                     title="Power parameter p (arctan scale)", showgrid=True, gridcolor="#E5E7EB",
+                     zeroline=False)
+    fig.update_yaxes(title="Mean Hellinger distance D(p)", showgrid=True, gridcolor="#E5E7EB",
+                     zeroline=False)
+    fig.update_layout(height=380, margin=dict(l=20, r=20, t=40, b=50), plot_bgcolor="white",
+                      paper_bgcolor="white", font=dict(family="Times New Roman, Tinos, serif", size=13),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5))
+    return fig
+
+
+def render_gpmc_selection(l3_cats, cat_scores):
+    """Step 13: GPMC configuration selection (reference p*, Eqs 5.50–5.57)."""
+    st.subheader("GPMC configuration selection")
+    mat_cat = np.array([cat_scores[c] for c in l3_cats])
+    wm = st.session_state.sel_weight_methods
+    sets = selected_weight_sets(mat_cat, wm)
+    if len(sets) < 2:
+        st.info("Only one weighting method is selected in Step 11, so its weights are used "
+                "directly and no consolidation configuration needs to be selected.")
+        return
+    method_names = gpmc_method_names(wm)
+    ref = select_gpmc_p(sets)
+
+    st.markdown(
+        "The reference configuration of the generalised power mean consolidation (GPMC) is the power "
+        "parameter *p\\** whose consolidated weight vector has the smallest mean Hellinger distance "
+        f"to the {len(sets)} individual weight vectors ({', '.join(method_names)}). It supplies the "
+        "single consolidated weight vector used for the PSI compromise ranking, while the five "
+        "conventional configurations remain available for comparison.")
+    with st.expander("Equations", expanded=False):
+        st.latex(r"H_k(p)=\sqrt{\tfrac{1}{2}\sum_{c=1}^{C}\left(\sqrt{W_c(p)}-\sqrt{w_{kc}}\right)^2}"
+                 r"\qquad 0\le H_k(p)\le 1")
+        st.latex(r"D(p)=\frac{1}{K}\sum_{k=1}^{K}H_k(p)")
+        st.latex(r"p^{*}=\underset{p\in[-\infty,+\infty]}{\arg\min}\;\left[\frac{1}{K}\sum_{k=1}^{K}"
+                 r"\sqrt{\tfrac{1}{2}\sum_{c=1}^{C}\left(\sqrt{W_c(p)}-\sqrt{w_{kc}}\right)^2}\right]")
+        st.latex(r"W_c^{*}=\frac{\left[\frac{1}{K}\sum_{k=1}^{K}w_{kc}^{\,p^{*}}\right]^{1/p^{*}}}"
+                 r"{\sum_{d=1}^{C}\left[\frac{1}{K}\sum_{k=1}^{K}w_{kd}^{\,p^{*}}\right]^{1/p^{*}}}"
+                 r"\qquad W_c^{*}\ge 0,\;\sum_{c=1}^{C}W_c^{*}=1")
+        st.caption(
+            "For p* = 0, −∞ and +∞ the geometric mean, minimum and maximum are used, followed by "
+            f"normalisation. Zero-valued weights are raised to {GPMC_FLOOR:g} inside the power mean; "
+            "the original weight vectors, zeros included, are the references in H_k(p). p* is found by "
+            "a grid search refined with bounded Brent optimisation over progressively wider intervals, "
+            "and the limits p = ±∞ are evaluated as well. This is a numerical approximation, not a "
+            "guarantee of the global minimum.")
+
+    fwd_label = st.session_state.get("gpm_forward_label", "")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Selected power parameter p*", fmt_p(ref["p_star"]))
+    m2.metric("Mean Hellinger distance D(p*)", f"{ref['D_star']:.4f}")
+    m3.metric("Carried forward to the rankings",
+              "Reference p*" if fwd_label == REF_LABEL else fwd_label.split(" (")[0])
+    if ref["degenerate"]:
+        st.caption("All weighting methods give the same weights, so every configuration coincides "
+                   "(p* is reported as 1).")
+    if fwd_label and fwd_label != REF_LABEL:
+        st.warning(f"Step 11 carries forward **{fwd_label}** instead of the reference p*, so the "
+                   "rankings below use that configuration. Choose the reference in Step 11 to rank "
+                   "with W*.")
+
+    st.plotly_chart(_gpmc_D_figure(ref, method_names), width="stretch")
+
+    cmp_df, w_df, stab_df = gpmc_selection_tables(ref, method_names, sets, l3_cats)
+    st.markdown("**Mean Hellinger distance of each configuration**")
+    st.dataframe(
+        cmp_df.style.format(precision=4).apply(
+            lambda r: ["background-color:#E8EEF7;font-weight:700" if r.name == 0 else "" for _ in r],
+            axis=1),
+        width="stretch", hide_index=True)
+    st.markdown("**Reference consolidated category weights W\\***")
+    st.dataframe(w_df, width="stretch", hide_index=True)
+    with st.expander("Numerical stability of p*", expanded=False):
+        st.dataframe(stab_df, width="stretch", hide_index=True)
+        st.caption("The selected p* is the lowest D among the widest grid search and the two limits. "
+                   "The lower-bound rows repeat the search with a different numerical floor for "
+                   "zero-valued weights to show its influence on p*.")
+
+
+def gpmc_selection_tables(ref, method_names, sets, l3_cats):
+    """Tables for the GPMC configuration selection: configuration comparison (reference first),
+    W* category weights, and numerical-stability rows."""
+    rows = [{"Configuration": "Reference p*", "p": fmt_p(ref["p_star"]),
+             **{f"H ({n})": round(float(h), 4) for n, h in zip(method_names, ref["H_star"])},
+             "D(p)": ref["D_star"]}]
+    for (p, lab), D, H in zip(GPM_CASES, ref["case_D"], ref["case_H"]):
+        rows.append({"Configuration": lab, "p": fmt_p(p),
+                     **{f"H ({n})": round(float(h), 4) for n, h in zip(method_names, H)},
+                     "D(p)": float(D)})
+    cmp_df = pd.DataFrame(rows)
+    cmp_df["Rank by D"] = cmp_df["D(p)"].round(10).rank(method="min").astype(int)
+    cmp_df["D(p)"] = cmp_df["D(p)"].round(4)
+
+    w_rows = []
+    for i, c in enumerate(l3_cats):
+        row = {"Category": CATS[c]["label"]}
+        row.update({n: round(float(s[i]), 4) for n, s in zip(method_names, sets)})
+        row["W* (reference)"] = round(float(ref["W_star"][i]), 4)
+        w_rows.append(row)
+
+    stab = [{"Search": f"Grid {r['interval']}, step {r['step']:g}",
+             "Lower bound": f"{r['floor']:g}", "p*": fmt_p(r["p"]), "D(p*)": f"{r['D']:.6f}",
+             "At interval edge": "yes" if r.get("boundary") else ""} for r in ref["levels"]]
+    stab += [{"Search": "Limit p = −∞ (min)", "Lower bound": f"{GPMC_FLOOR:g}", "p*": "−∞",
+              "D(p*)": f"{ref['D_minus_inf']:.6f}", "At interval edge": ""},
+             {"Search": "Limit p = +∞ (max)", "Lower bound": f"{GPMC_FLOOR:g}", "p*": "+∞",
+              "D(p*)": f"{ref['D_plus_inf']:.6f}", "At interval edge": ""},
+             {"Search": "Selected reference", "Lower bound": f"{GPMC_FLOOR:g}",
+              "p*": fmt_p(ref["p_star"]), "D(p*)": f"{ref['D_star']:.6f}", "At interval edge": ""}]
+    stab += [{"Search": f"Grid {r['interval']}, step {r['step']:g} + limits",
+              "Lower bound": f"{r['floor']:g}", "p*": fmt_p(r["p"]), "D(p*)": f"{r['D']:.6f}",
+              "At interval edge": ""} for r in ref["floor_rows"]]
+    return cmp_df, pd.DataFrame(w_rows), pd.DataFrame(stab)
+
+
+def gpmc_method_names(weight_methods):
+    return [n for k, n in (("entropy", "Entropy"), ("critic", "CRITIC"), ("cilos", "CILOS"))
+            if k in weight_methods]
+
+
 def step12():
     st.header("Step 13 - Results")
     _invalidate_derived_results()
@@ -4334,7 +4656,13 @@ def step12():
         psi_stored = calc_psi(method_ranks, methods, 0.5)
         st.session_state["last_psi_scores"] = psi_stored.tolist()
 
+    render_gpmc_selection(l3_cats, cat_scores)
+    st.divider()
+
     st.subheader("MCDM rankings")
+    st.caption(f"Category weights: {st.session_state.get('gpm_forward_label', '')}"
+               + (f" (p* = {fmt_p(st.session_state.get('gpm_forward_p', 1.0))})"
+                  if st.session_state.get("gpm_forward_label") == REF_LABEL else ""))
 
     cols = ["Alternative"] + [METHOD_LABELS[m] for m in methods]
     if multi:
@@ -4472,16 +4800,18 @@ def step12():
                                  help=FIELD_HELP["combo_p"])
         with ccol2:
             if _multi_w:
-                _case_labels = [lab for _, lab in GPM_CASES]
+                _case_opts = gpm_cases_for(selected_weight_sets(_cs_mat, st.session_state.sel_weight_methods))
+                _case_labels = [lab for _, lab in _case_opts]
                 _fwd = st.session_state.get("gpm_forward_label")
-                _idx = _case_labels.index(_fwd) if _fwd in _case_labels else _case_labels.index(GPM_DEFAULT_LABEL)
+                _idx = (_case_labels.index(_fwd) if _fwd in _case_labels
+                        else _case_labels.index(default_gpm_label(_case_opts)))
                 _choice = st.selectbox(
                     "Power mean for weight consolidation", _case_labels, index=_idx,
                     key="combo_gpm_select",
                     help="The selected weights (Entropy, CRITIC, CILOS) are re-derived inside every category "
                          "combination and consolidated with this power mean before the MCDM "
                          "methods and PSI are applied.")
-                combo_power = {lab: pp for pp, lab in GPM_CASES}[_choice]
+                combo_power = dict((lab, pp) for pp, lab in _case_opts)[_choice]
         if combo_power is not None:
             st.caption(f"Weights inside each combination: the selected weighting methods consolidated with {_choice}.")
 
